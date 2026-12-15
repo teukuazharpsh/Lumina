@@ -1,4 +1,4 @@
-"""Tab upload file / gambar dari clipboard ke folder Google Drive (OAuth2)."""
+"""Halaman Upload ke Google Drive (PySide6 + Fluent Widgets)."""
 
 import os
 import sys
@@ -9,8 +9,16 @@ import threading
 import webbrowser
 from pathlib import Path
 
-import tkinter as tk
-from tkinter import ttk, filedialog
+from PySide6.QtCore import Qt, QEvent, QTimer
+from PySide6.QtGui import QPixmap, QImage, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFileDialog, QMessageBox,
+    QApplication, QSizePolicy,
+)
+from qfluentwidgets import (
+    PushButton, PrimaryPushButton, LineEdit, BodyLabel, StrongBodyLabel,
+    CaptionLabel, SimpleCardWidget, FluentIcon as FIF,
+)
 
 from .constants import IMAGE_EXTS_NATIVE, IMAGE_EXTS_PILLOW
 from .utils import (
@@ -19,194 +27,158 @@ from .utils import (
     get_persistent_dir,
     parse_drive_folder_id,
 )
+from .qt_utils import ui_call
 
 
-class DriveUploadPanel(ttk.Frame):
-    """
-    Tab untuk upload file (gambar, dokumen, spreadsheet, presentasi, kode, arsip, dll.)
-    maupun gambar langsung dari clipboard ke folder Google Drive.
-    Butuh credentials.json dari Google Cloud Console (OAuth2 Desktop App)
-    dan pip install google-api-python-client google-auth-httplib2 google-auth-oauthlib.
-    Pertama kali pakai, browser akan terbuka untuk login & izinkan akses.
-    """
+class DriveUploadPanel(QWidget):
+    """Tab upload file / gambar clipboard ke folder Google Drive (OAuth2)."""
 
     SCOPES = ['https://www.googleapis.com/auth/drive.file']
 
-    def __init__(self, master, app_root: tk.Tk):
-        super().__init__(master)
-        self.app_root = app_root
-        self._source_file_path = None  # Path file asli jika diupload dari disk
-        self._pil_image = None         # PIL Image jika di-paste dari clipboard
-        self._photo_ref = None         # tk.PhotoImage untuk preview gambar
-        self._credentials_dir = Path(os.path.dirname(os.path.abspath(__file__)))
-        self._tokens = self.app_root.theme.tokens()
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self._source_file_path = None
+        self._qimage = None
+        self._preview_pix = None
+
         self._build_ui()
         try:
-            self.app_root.theme.register(self._apply_theme)
+            self._paste_shortcut = QShortcut(QKeySequence('Ctrl+V'), self)
+            self._paste_shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            self._paste_shortcut.activated.connect(self._paste_clipboard)
+            self._paste_shortcut.setEnabled(False)
         except Exception:
-            pass
-        # Bind Ctrl+V ke panel ini
-        self.bind_all_paste = False
+            self._paste_shortcut = None
 
-    def _apply_theme(self, t):
-        self._tokens = t
-        try:
-            self.preview_label.configure(bg=t['surface_alt'], fg=t['text_secondary'])
-            self.preview_frame.configure(bg=t['bg'], fg=t['text_secondary'])
-        except Exception:
-            pass
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._paste_shortcut is not None:
+            self._paste_shortcut.setEnabled(True)
 
-    def _set_status(self, text, kind='muted'):
-        style = {
-            'muted': 'StatusMuted.TLabel',
-            'info': 'StatusInfo.TLabel',
-            'success': 'StatusSuccess.TLabel',
-            'error': 'StatusError.TLabel',
-        }.get(kind, 'StatusMuted.TLabel')
-        self.status.configure(text=text, style=style)
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self._paste_shortcut is not None:
+            self._paste_shortcut.setEnabled(False)
+
+    # ---------------- UI ----------------
 
     def _build_ui(self):
-        t = self._tokens
-        # ---- Row 1: Input link folder ----
-        top = ttk.Frame(self)
-        top.pack(fill='x', padx=10, pady=(10, 4))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 10)
+        layout.setSpacing(8)
 
-        ttk.Label(top, text='Link Folder Drive', style='Muted.TLabel').pack(side='left', padx=(0, 8))
-        self.url_var = tk.StringVar()
-        self.url_entry = ttk.Entry(top, textvariable=self.url_var)
-        self.url_entry.pack(side='left', fill='x', expand=True, padx=(0, 8))
-        self.url_entry.bind('<FocusIn>', self._autofill_from_clipboard)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        top.addWidget(BodyLabel('Link Folder Drive', self))
+        self.url_edit = LineEdit(self)
+        self.url_edit.setPlaceholderText('https://drive.google.com/drive/folders/...')
+        self.url_edit.installEventFilter(self)
+        top.addWidget(self.url_edit, 1)
+        self.open_folder_btn = PushButton(FIF.FOLDER, 'Buka Folder', self)
+        self.open_folder_btn.clicked.connect(self._open_folder_in_browser)
+        top.addWidget(self.open_folder_btn)
+        layout.addLayout(top)
 
-        self.open_folder_btn = ttk.Button(
-            top, text='Buka Folder', style='Secondary.TButton',
-            command=self._open_folder_in_browser)
-        self.open_folder_btn.pack(side='left')
+        card = SimpleCardWidget(self)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(15, 15, 15, 15)
+        self.preview_label = QLabel(
+            'Paste gambar dari clipboard\n'
+            'atau\n'
+            'kirim file dari tab Folder / pilih lewat tombol "Pilih File..."\n\n'
+            '(Mendukung semua format: gambar, PDF, Word, Excel, PPT, kode, zip, teks, dll.)',
+            card)
+        self.preview_label.setAlignment(Qt.AlignCenter)
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setMinimumHeight(190)
+        self.preview_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        card_layout.addWidget(self.preview_label)
+        layout.addWidget(card, 1)
 
-        # ---- Row 2: Preview area ----
-        self.preview_frame = ttk.LabelFrame(self, text='Preview File / Gambar')
-        self.preview_frame.pack(fill='both', expand=True, padx=10, pady=6)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(6)
+        name_row.addWidget(BodyLabel('Nama file', self))
+        self.filename_edit = LineEdit(self)
+        self.filename_edit.setFixedWidth(280)
+        name_row.addWidget(self.filename_edit)
+        self.ext_label = StrongBodyLabel('.png', self)
+        name_row.addWidget(self.ext_label)
+        name_row.addStretch(1)
+        layout.addLayout(name_row)
 
-        self.preview_label = tk.Label(
-            self.preview_frame, bg=t['surface_alt'],
-            text='Paste gambar dari clipboard\n'
-                 'atau\n'
-                 'kirim file dari tab Folder / pilih lewat tombol "Pilih File..."\n\n'
-                 '(Mendukung semua format: gambar, PDF, Word, Excel, PPT, kode, zip, teks, dll.)',
-            fg=t['text_secondary'], font=('Segoe UI', 11),
-            justify='center', wraplength=450,
-            relief='flat', bd=0)
-        self.preview_label.pack(fill='both', expand=True, padx=6, pady=6)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+        self.paste_btn = PushButton(FIF.PASTE, 'Paste dari Clipboard', self)
+        self.paste_btn.clicked.connect(self._paste_clipboard)
+        btn_row.addWidget(self.paste_btn)
 
-        # ---- Row 3: Nama file & ekstensi ----
-        name_row = ttk.Frame(self)
-        name_row.pack(fill='x', padx=10, pady=(4, 2))
+        self.pick_file_btn = PushButton(FIF.DOCUMENT, 'Pilih File...', self)
+        self.pick_file_btn.clicked.connect(self._pick_file)
+        btn_row.addWidget(self.pick_file_btn)
 
-        ttk.Label(name_row, text='Nama file', style='Muted.TLabel').pack(side='left', padx=(0, 8))
-        self.filename_var = tk.StringVar()
-        self.ext_var = tk.StringVar(value='.png')
-        self._auto_filename()  # generate nama default
+        self.upload_btn = PrimaryPushButton(FIF.CLOUD, 'Kirim ke Drive', self)
+        self.upload_btn.setEnabled(False)
+        self.upload_btn.clicked.connect(self._start_upload)
+        btn_row.addWidget(self.upload_btn)
 
-        self.filename_entry = ttk.Entry(name_row, textvariable=self.filename_var, width=35)
-        self.filename_entry.pack(side='left', padx=(0, 6))
+        self.clear_btn = PushButton(FIF.DELETE, 'Hapus / Batal', self)
+        self.clear_btn.setEnabled(False)
+        self.clear_btn.clicked.connect(self._clear_preview)
+        btn_row.addWidget(self.clear_btn)
+        btn_row.addStretch(1)
+        layout.addLayout(btn_row)
 
-        self.ext_label = ttk.Label(name_row, textvariable=self.ext_var, style='Section.TLabel')
-        self.ext_label.pack(side='left', padx=(0, 6))
+        self.status = CaptionLabel(
+            'Siap. Pilih file atau paste gambar dari clipboard lalu kirim ke Google Drive.', self)
+        layout.addWidget(self.status)
 
-        # ---- Row 4: Tombol aksi ----
-        btn_row = ttk.Frame(self)
-        btn_row.pack(fill='x', padx=10, pady=6)
+        self._auto_filename('.png')
 
-        self.paste_btn = ttk.Button(
-            btn_row, text='Paste dari Clipboard', style='Secondary.TButton',
-            command=self._paste_image)
-        self.paste_btn.pack(side='left', padx=(0, 8))
+    # ---------------- helpers ----------------
 
-        self.pick_file_btn = ttk.Button(
-            btn_row, text='Pilih File...', style='Secondary.TButton',
-            command=self._pick_file)
-        self.pick_file_btn.pack(side='left', padx=(0, 8))
-
-        self.upload_btn = ttk.Button(
-            btn_row, text='Kirim ke Drive', style='Primary.TButton',
-            command=self._start_upload, state='disabled')
-        self.upload_btn.pack(side='left', padx=(0, 8))
-
-        self.clear_btn = ttk.Button(
-            btn_row, text='Hapus / Batal', style='Danger.TButton',
-            command=self._clear_preview, state='disabled')
-        self.clear_btn.pack(side='left')
-
-        # ---- Row 5: Status bar ----
-        self.status = ttk.Label(
-            self, text='Siap. Pilih file atau paste gambar dari clipboard lalu kirim ke Google Drive.',
-            style='StatusMuted.TLabel')
-        self.status.pack(fill='x', padx=10, pady=(2, 10))
-
-        # Bind Ctrl+V ke window saat tab ini aktif
-        self.app_root.bind('<Control-v>', self._on_ctrl_v)
-        self.app_root.bind('<Control-V>', self._on_ctrl_v)
-
-    # ---- auto-fill link dari clipboard ----
-
-    def _autofill_from_clipboard(self, event):
-        if self.url_var.get().strip():
-            return
-        try:
-            clip = self.app_root.clipboard_get().strip()
-        except tk.TclError:
-            return
-        if 'drive.google.com' in clip and '/folders/' in clip:
-            self.url_var.set(clip)
-
-    # ---- generate nama file otomatis ----
+    def eventFilter(self, obj, event):
+        if obj is self.url_edit and event.type() == QEvent.FocusIn:
+            if not self.url_edit.text().strip():
+                try:
+                    clip = QApplication.clipboard().text().strip()
+                    if 'drive.google.com' in clip and '/folders/' in clip:
+                        self.url_edit.setText(clip)
+                except Exception:
+                    pass
+        return super().eventFilter(obj, event)
 
     def _auto_filename(self, ext='.png'):
         now = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-        self.filename_var.set(f'upload_{now}')
-        self.ext_var.set(ext)
+        self.filename_edit.setText(f'upload_{now}')
+        self.ext_label.setText(ext)
 
-    # ---- paste gambar / file dari clipboard ----
+    @staticmethod
+    def _fmt_size(size):
+        if size < 1024:
+            return f'{size} B'
+        if size < 1024 * 1024:
+            return f'{size / 1024:.1f} KB'
+        return f'{size / (1024 * 1024):.1f} MB'
 
-    def _on_ctrl_v(self, event):
-        """Handle Ctrl+V global — hanya proses kalau tab upload aktif."""
-        try:
-            notebook = self.master
-            if isinstance(notebook, ttk.Notebook):
-                current = notebook.nametowidget(notebook.select())
-                if current is not self:
-                    return  # tab lain yang aktif, abaikan
-        except Exception:
-            return
-        self._paste_image()
+    def _show_pixmap_preview(self, pix: QPixmap):
+        self._preview_pix = pix
+        scaled = pix.scaled(520, 320, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.preview_label.setPixmap(scaled)
 
-    def _pick_file(self):
-        """Pilih file apa saja dari dialog file explorer."""
-        file_path = filedialog.askopenfilename(
-            title='Pilih File untuk Diupload ke Drive',
-            filetypes=[
-                ('Semua File', '*.*'),
-                ('File Gambar', '*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.ico'),
-                ('Dokumen', '*.pdf;*.docx;*.doc;*.xlsx;*.xls;*.pptx;*.ppt;*.txt;*.csv'),
-                ('Kode & Skrip', '*.py;*.c;*.cpp;*.h;*.hpp;*.ino;*.js;*.html;*.css;*.json;*.md'),
-                ('Arsip / Zip', '*.zip;*.rar;*.7z;*.tar;*.gz'),
-            ]
-        )
-        if file_path:
-            self.load_file_from_path(file_path)
+    # ---------------- inputs ----------------
 
     def load_file_from_path(self, path: str):
-        """Memuat file (gambar atau tipe file apa saja) dari path file langsung dan menampilkan preview."""
         p = Path(path)
         if not p.exists() or not p.is_file():
-            self._set_status(f'File tidak ditemukan: {path}', 'error')
+            self.status.setText(f'File tidak ditemukan: {path}')
             return
-
         self._source_file_path = str(p.resolve())
+        self._qimage = None
         ext = p.suffix.lower()
         name = p.name
-        stem = p.stem
-        self.filename_var.set(stem)
-        self.ext_var.set(ext if ext else '')
+        self.filename_edit.setText(p.stem)
+        self.ext_label.setText(ext)
 
         try:
             size_bytes = os.path.getsize(str(p))
@@ -215,135 +187,100 @@ class DriveUploadPanel(ttk.Frame):
             size_bytes = 0
             size_str = 'Ukuran tidak diketahui'
 
-        # Cek apakah tipe file adalah gambar yang bisa di-preview secara visual
-        is_image_ext = ext in (IMAGE_EXTS_NATIVE | IMAGE_EXTS_PILLOW)
-        previewed_as_image = False
+        previewed = False
+        if ext in (IMAGE_EXTS_NATIVE | IMAGE_EXTS_PILLOW):
+            pix = QPixmap(str(p))
+            if not pix.isNull():
+                self._show_pixmap_preview(pix)
+                previewed = True
+                self.status.setText(
+                    f'Gambar siap: {name} ({pix.width()}×{pix.height()} px, {size_str}). '
+                    f'Klik "Kirim ke Drive" untuk upload.')
 
-        if is_image_ext:
-            try:
-                from PIL import Image, ImageTk
-                img = Image.open(str(p))
-                self._pil_image = img.copy()
-                ow, oh = img.size
-                img.thumbnail((500, 400), Image.LANCZOS)
-                photo = ImageTk.PhotoImage(img)
-                self._photo_ref = photo
-                self.preview_label.configure(image=photo, text='')
-                previewed_as_image = True
-                self._set_status(
-                    f'Gambar siap: {name} ({ow}×{oh} px, {size_str}). Klik "Kirim ke Drive" untuk upload.',
-                    'success')
-            except Exception:
-                previewed_as_image = False
+        if not previewed:
+            self._preview_pix = None
+            self.preview_label.setPixmap(QPixmap())
+            self.preview_label.setText(
+                f'File Siap Diunggah:\n\n"{name}"\n\n'
+                f'Ukuran: {size_str}\n'
+                f'Ekstensi: {ext.upper() if ext else "Tanpa Ekstensi"}\n\n'
+                f'Lokasi: {p}')
+            self.status.setText(
+                f'File siap: {name} ({size_str}). Klik "Kirim ke Drive" untuk upload.')
 
-        if not previewed_as_image:
-            self._pil_image = None
-            self._photo_ref = None
-            icon = file_icon(name)
-            self.preview_label.configure(
-                image='',
-                text=f'{icon}\n\n'
-                     f'File Siap Diunggah:\n'
-                     f'"{name}"\n\n'
-                     f'Ukuran: {size_str}\n'
-                     f'Ekstensi: {ext.upper() if ext else "Tanpa Ekstensi"}\n\n'
-                     f'Lokasi: {p}',
-                font=('Segoe UI', 11))
-            self._set_status(
-                f'File siap: {name} ({size_str}). Klik "Kirim ke Drive" untuk upload.',
-                'success')
+        self.upload_btn.setEnabled(True)
+        self.clear_btn.setEnabled(True)
 
-        self.upload_btn.configure(state='normal')
-        self.clear_btn.configure(state='normal')
+    def _pick_file(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, 'Pilih File untuk Diupload ke Drive', '',
+            'Semua File (*.*);;File Gambar (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.ico);;'
+            'Dokumen (*.pdf *.docx *.doc *.xlsx *.xls *.pptx *.ppt *.txt *.csv);;'
+            'Kode & Skrip (*.py *.c *.cpp *.h *.hpp *.ino *.js *.html *.css *.json *.md);;'
+            'Arsip (*.zip *.rar *.7z *.tar *.gz)'
+        )
+        if file_path:
+            self.load_file_from_path(file_path)
 
-    def _paste_image(self):
-        """Ambil gambar dari clipboard atau tangkap path file jika teks clipboard adalah path."""
-        # 1. Cek apakah ada gambar di clipboard (misal hasil Snipping Tool / Copy Image)
-        img = None
-        try:
-            from PIL import Image, ImageTk, ImageGrab  # type: ignore
-            img = ImageGrab.grabclipboard()
-        except Exception:
-            pass
-
-        # 2. Jika clipboard berisi list path dari Windows Explorer
-        if isinstance(img, list):
-            if img and os.path.isfile(img[0]):
-                self.load_file_from_path(img[0])
-                return
-
-        # 3. Jika clipboard berisi teks yang merupakan path file di disk
-        if img is None:
-            try:
-                clip_text = self.app_root.clipboard_get().strip().strip('"\'')
-                if os.path.isfile(clip_text):
-                    self.load_file_from_path(clip_text)
-                    return
-            except Exception:
-                pass
-
-        # 4. Jika clipboard berisi PIL Image langsung
-        if img is not None:
-            try:
-                from PIL import Image, ImageTk
-                self._source_file_path = None
-                self._pil_image = img.copy()
-                ow, oh = img.size
-                img.thumbnail((500, 400), Image.LANCZOS)
-                photo = ImageTk.PhotoImage(img)
-                self._photo_ref = photo
-                self.preview_label.configure(image=photo, text='')
-
-                self._auto_filename(ext='.png')
-                self.upload_btn.configure(state='normal')
-                self.clear_btn.configure(state='normal')
-                self._set_status(
-                    f'Gambar clipboard siap ({ow}×{oh} px). Klik "Kirim ke Drive" untuk upload.',
-                    'success')
-                return
-            except Exception as e:
-                self._set_status(f'Gagal memproses gambar clipboard: {e}', 'error')
-                return
-
-        self._set_status('Clipboard kosong atau tidak berisi gambar / path file.', 'error')
-
-    # ---- clear preview ----
+    def _paste_clipboard(self):
+        cb = QApplication.clipboard()
+        md = cb.mimeData()
+        if md is not None and md.hasUrls():
+            for url in md.urls():
+                if url.isLocalFile():
+                    path = url.toLocalFile()
+                    if os.path.isfile(path):
+                        self.load_file_from_path(path)
+                        return
+        img = cb.image()
+        if img is not None and not img.isNull():
+            self._source_file_path = None
+            self._qimage = img.copy()
+            pix = QPixmap.fromImage(img)
+            self._show_pixmap_preview(pix)
+            self._auto_filename('.png')
+            self.upload_btn.setEnabled(True)
+            self.clear_btn.setEnabled(True)
+            self.status.setText(
+                f'Gambar clipboard siap ({img.width()}×{img.height()} px). '
+                f'Klik "Kirim ke Drive" untuk upload.')
+            return
+        text = cb.text().strip().strip('"\'')
+        if text and os.path.isfile(text):
+            self.load_file_from_path(text)
+            return
+        self.status.setText('Clipboard kosong atau tidak berisi gambar / path file.')
 
     def _clear_preview(self):
         self._source_file_path = None
-        self._pil_image = None
-        self._photo_ref = None
-        self.preview_label.configure(
-            image='', text='Paste gambar dari clipboard\n'
-                           'atau\n'
-                           'kirim file dari tab Folder / pilih lewat tombol "Pilih File..."\n\n'
-                           '(Mendukung semua format: gambar, PDF, Word, Excel, PPT, kode, zip, teks, dll.)')
-        self._auto_filename(ext='.png')
-        self.upload_btn.configure(state='disabled')
-        self.clear_btn.configure(state='disabled')
-        self._set_status('Siap. Pilih file atau paste gambar dari clipboard lalu kirim ke Google Drive.', 'muted')
-
-    # ---- buka folder di browser ----
+        self._qimage = None
+        self._preview_pix = None
+        self.preview_label.setPixmap(QPixmap())
+        self.preview_label.setText(
+            'Paste gambar dari clipboard\n'
+            'atau\n'
+            'kirim file dari tab Folder / pilih lewat tombol "Pilih File..."\n\n'
+            '(Mendukung semua format: gambar, PDF, Word, Excel, PPT, kode, zip, teks, dll.)')
+        self._auto_filename('.png')
+        self.upload_btn.setEnabled(False)
+        self.clear_btn.setEnabled(False)
+        self.status.setText('Siap. Pilih file atau paste gambar dari clipboard lalu kirim ke Google Drive.')
 
     def _open_folder_in_browser(self):
-        url = self.url_var.get().strip()
+        url = self.url_edit.text().strip()
         if not url:
-            self._set_status('Kolom link folder masih kosong.', 'error')
+            self.status.setText('Kolom link folder masih kosong.')
             return
         try:
-            parse_drive_folder_id(url)  # validasi
+            parse_drive_folder_id(url)
         except ValueError as e:
-            self._set_status(str(e), 'error')
+            self.status.setText(str(e))
             return
         webbrowser.open(url)
 
-    # ---- autentikasi Google Drive ----
+    # ---------------- Google Drive auth ----------------
 
     def _authenticate(self):
-        """
-        Handle OAuth2 authentication. Return Google Drive service object.
-        Mendukung pencarian credentials.json di folder bundle, sebelah .exe, atau sebelah .py.
-        """
         try:
             from google.auth.transport.requests import Request  # type: ignore
             from google.oauth2.credentials import Credentials  # type: ignore
@@ -356,7 +293,6 @@ class DriveUploadPanel(ttk.Frame):
                 'pip install google-api-python-client '
                 'google-auth-httplib2 google-auth-oauthlib')
 
-        # Cari credentials.json di semua kemungkinan direktori
         creds_file = None
         for base_dir in get_app_base_dirs():
             candidate = base_dir / 'credentials.json'
@@ -364,7 +300,6 @@ class DriveUploadPanel(ttk.Frame):
                 creds_file = candidate
                 break
 
-        # Tentukan lokasi token.json agar tersimpan persisten (sebelah .exe atau folder root proyek)
         persistent_dir = get_persistent_dir()
         token_file = persistent_dir / 'token.json'
 
@@ -385,128 +320,98 @@ class DriveUploadPanel(ttk.Frame):
             if creds and creds.expired and creds.refresh_token:
                 creds.refresh(Request())
             else:
-                flow = InstalledAppFlow.from_client_secrets_file(
-                    str(creds_file), self.SCOPES)
+                flow = InstalledAppFlow.from_client_secrets_file(str(creds_file), self.SCOPES)
                 creds = flow.run_local_server(port=0)
-            # Simpan token untuk penggunaan berikutnya
             token_file.write_text(creds.to_json(), encoding='utf-8')
 
-        service = build('drive', 'v3', credentials=creds)
-        return service
+        return build('drive', 'v3', credentials=creds)
 
-    # ---- upload ke Google Drive ----
+    # ---------------- upload ----------------
 
     def _start_upload(self):
-        """Validasi input lalu jalankan upload di background thread."""
-        if self._pil_image is None and (not self._source_file_path or not os.path.isfile(self._source_file_path)):
-            self._set_status('Belum ada file atau gambar yang dipilih untuk diupload.', 'error')
+        if self._qimage is None and (not self._source_file_path or not os.path.isfile(self._source_file_path)):
+            self.status.setText('Belum ada file atau gambar yang dipilih untuk diupload.')
             return
-
-        url = self.url_var.get().strip()
+        url = self.url_edit.text().strip()
         if not url:
-            self._set_status('Kolom link folder masih kosong.', 'error')
+            self.status.setText('Kolom link folder masih kosong.')
             return
-
         try:
             folder_id = parse_drive_folder_id(url)
         except ValueError as e:
-            self._set_status(str(e), 'error')
+            self.status.setText(str(e))
             return
 
-        stem = self.filename_var.get().strip()
-        ext = self.ext_var.get().strip()
-
+        stem = self.filename_edit.text().strip()
+        ext = self.ext_label.text().strip()
         if not stem:
             stem = f'upload_{datetime.datetime.now().strftime("%Y%m%d_%H%M%S")}'
-
-        # Gabungkan stem + ext tanpa duplikasi
         if ext and not stem.lower().endswith(ext.lower()):
             full_filename = stem + ext
         else:
             full_filename = stem
 
-        # Disable tombol selama upload
-        self.upload_btn.configure(state='disabled')
-        self.paste_btn.configure(state='disabled')
-        self.pick_file_btn.configure(state='disabled')
-        self._set_status(f'Mengunggah "{full_filename}" ke Google Drive...', 'info')
-        self.update_idletasks()
+        self.upload_btn.setEnabled(False)
+        self.paste_btn.setEnabled(False)
+        self.pick_file_btn.setEnabled(False)
+        self.status.setText(f'Mengunggah "{full_filename}" ke Google Drive...')
 
-        # Jalankan upload di thread terpisah supaya UI tidak freeze
-        thread = threading.Thread(
+        qimage = self._qimage.copy() if self._qimage is not None else None
+        source_path = self._source_file_path
+        threading.Thread(
             target=self._do_upload,
-            args=(folder_id, full_filename, self._source_file_path),
-            daemon=True)
-        thread.start()
+            args=(folder_id, full_filename, source_path, qimage),
+            daemon=True,
+        ).start()
 
-    def _do_upload(self, folder_id, filename, source_path):
-        """Upload yang berjalan di background thread."""
+    def _do_upload(self, folder_id, filename, source_path, qimage):
         try:
             service = self._authenticate()
-
             from googleapiclient.http import MediaFileUpload  # type: ignore
 
             temp_to_delete = None
-
             if source_path and os.path.isfile(source_path):
                 upload_file_path = source_path
                 mimetype = mimetypes.guess_type(source_path)[0] or 'application/octet-stream'
-            elif self._pil_image is not None:
+            elif qimage is not None:
                 tmp_path = os.path.join(tempfile.gettempdir(), filename)
-                self._pil_image.save(tmp_path, 'PNG')
+                if not qimage.save(tmp_path, 'PNG'):
+                    raise RuntimeError('Gagal menyimpan gambar clipboard ke file sementara.')
                 upload_file_path = tmp_path
                 temp_to_delete = tmp_path
                 mimetype = 'image/png'
             else:
                 raise ValueError('Tidak ada file atau gambar yang dipilih.')
 
-            # Upload ke Google Drive
-            file_metadata = {
-                'name': filename,
-                'parents': [folder_id],
-            }
-            media = MediaFileUpload(upload_file_path, mimetype=mimetype,
-                                    resumable=True)
+            file_metadata = {'name': filename, 'parents': [folder_id]}
+            media = MediaFileUpload(upload_file_path, mimetype=mimetype, resumable=True)
             uploaded = service.files().create(
                 body=file_metadata, media_body=media,
                 fields='id,name,webViewLink').execute()
 
-            # Hapus file temp jika dibuat saat upload gambar clipboard
             if temp_to_delete and os.path.exists(temp_to_delete):
                 try:
                     os.remove(temp_to_delete)
                 except OSError:
                     pass
 
-            # Update UI dari main thread
             file_name = uploaded.get('name', filename)
             file_link = uploaded.get('webViewLink', '')
-            self.app_root.after(0, self._upload_success, file_name, file_link)
-
+            ui_call(lambda: self._upload_success(file_name, file_link))
         except Exception as e:
-            self.app_root.after(0, self._upload_error, str(e))
+            err = str(e)
+            ui_call(lambda: self._upload_error(err))
 
     def _upload_success(self, file_name, file_link):
-        """Callback sukses upload — dipanggil di main thread."""
-        self.upload_btn.configure(state='normal')
-        self.paste_btn.configure(state='normal')
-        self.pick_file_btn.configure(state='normal')
+        self.upload_btn.setEnabled(True)
+        self.paste_btn.setEnabled(True)
+        self.pick_file_btn.setEnabled(True)
         now = datetime.datetime.now().strftime('%H:%M:%S')
-        self._set_status(f'Berhasil dikirim ke Drive: {file_name} ({now})', 'success')
-        # Auto-generate nama baru untuk upload berikutnya
-        self._auto_filename(ext=self.ext_var.get())
+        self.status.setText(f'Berhasil dikirim ke Drive: {file_name} ({now})')
+        self._auto_filename(self.ext_label.text())
 
     def _upload_error(self, error_msg):
-        """Callback gagal upload — dipanggil di main thread."""
-        self.upload_btn.configure(state='normal')
-        self.paste_btn.configure(state='normal')
-        self.pick_file_btn.configure(state='normal')
-        self._set_status(f'Gagal upload: {error_msg}', 'error')
-
-    @staticmethod
-    def _fmt_size(size):
-        if size < 1024:
-            return f'{size} B'
-        if size < 1024 * 1024:
-            return f'{size / 1024:.1f} KB'
-        return f'{size / (1024 * 1024):.1f} MB'
+        self.upload_btn.setEnabled(True)
+        self.paste_btn.setEnabled(True)
+        self.pick_file_btn.setEnabled(True)
+        self.status.setText(f'Gagal upload: {error_msg}')

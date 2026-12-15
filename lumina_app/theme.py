@@ -1,20 +1,25 @@
-"""Sistem tema terang/gelap untuk aplikasi Lumina.
+"""Sistem tema Lumina — berbasis qfluentwidgets (PySide6).
 
-Menyediakan:
-- Palet warna LIGHT & DARK (satu sumber kebenaran, tanpa warna hardcode di panel).
-- ThemeManager: memilih mode (Terang / Gelap / Ikuti Sistem), menerapkan gaya ttk,
-  menyimpan pilihan ke settings.json, dan memberi tahu widget yang mendaftar.
+Tema terang/gelap/ikuti sistem ditangani qfluentwidgets (`setTheme`).
+Modul ini menambahkan:
+- persistensi pilihan mode ke settings.json (`Terang / Gelap / Ikuti Sistem`),
+- pembacaan warna aksen Windows sebagai warna aksen aplikasi,
+- sinyal `themeChanged` untuk widget yang menggambar konten kustom
+  (HTML berita & syntax highlighting preview kode),
+- palet token LIGHT/DARK untuk konten kustom tersebut.
 """
 
 import json
 import sys
-import tkinter as tk
-from tkinter import ttk
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QColor
+from qfluentwidgets import Theme, setTheme, setThemeColor, isDarkTheme, qconfig
 
 from .utils import get_persistent_dir
 
 # ============================================================
-# Palet — Light
+# Token warna untuk konten kustom (HTML berita, syntax highlight)
 # ============================================================
 
 LIGHT = {
@@ -30,17 +35,8 @@ LIGHT = {
     'accent_hover': '#2F5CC0',
     'accent_fg': '#FFFFFF',
     'accent_soft': '#E8F0FE',
-    'selection_bg': '#D8E5FB',
-    'selection_fg': '#1B1F27',
-    'success': '#247A55',
-    'success_bg': '#E7F4EE',
-    'warning': '#946716',
-    'warning_bg': '#FBF2E1',
     'danger': '#B4453C',
-    'danger_bg': '#FBEAE8',
-    'input_bg': '#FFFFFF',
-    'zebra_odd': '#FFFFFF',
-    'zebra_even': '#FAFBFC',
+    'success': '#247A55',
     'code': {
         'bg': '#FAFAFA',
         'fg': '#383A42',
@@ -72,10 +68,6 @@ LIGHT = {
     },
 }
 
-# ============================================================
-# Palet — Dark
-# ============================================================
-
 DARK = {
     'name': 'dark',
     'bg': '#13161B',
@@ -89,17 +81,8 @@ DARK = {
     'accent_hover': '#6E9CF2',
     'accent_fg': '#0E141F',
     'accent_soft': '#1D2A43',
-    'selection_bg': '#26364F',
-    'selection_fg': '#E6E9EF',
-    'success': '#63C79C',
-    'success_bg': '#173128',
-    'warning': '#DEB05E',
-    'warning_bg': '#33291A',
     'danger': '#E5857C',
-    'danger_bg': '#351F1E',
-    'input_bg': '#1A1E25',
-    'zebra_odd': '#1A1E25',
-    'zebra_even': '#1F242C',
+    'success': '#63C79C',
     'code': {
         'bg': '#282C34',
         'fg': '#ABB2BF',
@@ -131,13 +114,6 @@ DARK = {
     },
 }
 
-UI_FONT = ('Segoe UI', 10)
-UI_FONT_SMALL = ('Segoe UI', 9)
-UI_FONT_BOLD = ('Segoe UI', 10, 'bold')
-UI_FONT_TITLE = ('Segoe UI', 15, 'bold')
-UI_FONT_SECTION = ('Segoe UI', 10, 'bold')
-MONO_FONT = ('Consolas', 10)
-
 MODE_LABELS = {
     'light': 'Terang',
     'dark': 'Gelap',
@@ -145,51 +121,16 @@ MODE_LABELS = {
 }
 
 
-def style_menu(menu, t):
-    """Samakan warna menu popup (tk.Menu) dengan tema aktif."""
-    try:
-        menu.configure(
-            background=t['surface'],
-            foreground=t['text'],
-            activebackground=t['accent_soft'],
-            activeforeground=t['text'],
-            disabledforeground=t['text_muted'],
-            bd=0,
-            relief='flat',
-        )
-    except Exception:
-        pass
+class ThemeManager(QObject):
+    """Mengatur mode tema (light/dark/system) di atas qfluentwidgets."""
 
-
-def style_text(widget, t, mono=False, bg_key='input_bg'):
-    """Samakan warna widget tk.Text dengan tema aktif."""
-    try:
-        widget.configure(
-            bg=t[bg_key],
-            fg=t['text'],
-            insertbackground=t['text'],
-            selectbackground=t['selection_bg'],
-            selectforeground=t['selection_fg'],
-            relief='flat',
-            borderwidth=0,
-            highlightthickness=1,
-            highlightbackground=t['border'],
-            highlightcolor=t['accent'],
-        )
-        if mono:
-            widget.configure(font=MONO_FONT)
-    except Exception:
-        pass
-
-
-class ThemeManager:
-    """Mengatur mode tema aplikasi: light / dark / system."""
+    themeChanged = Signal(str)  # 'light' | 'dark'
 
     def __init__(self):
-        self.root = None
-        self.mode = 'system'          # light | dark | system
-        self.resolved = 'light'       # light | dark (efektif)
-        self._subscribers = []
+        super().__init__()
+        self.mode = 'system'
+        self.resolved = 'light'
+        self._load_mode()
 
     # ---------------- persistensi ----------------
 
@@ -224,49 +165,73 @@ class ThemeManager:
         except Exception:
             pass
 
-    # ---------------- resolusi tema ----------------
+    # ---------------- warna aksen sistem ----------------
 
     @staticmethod
-    def _system_is_dark():
+    def _system_accent() -> QColor:
         try:
             if sys.platform.startswith('win'):
                 import winreg
                 with winreg.OpenKey(
                     winreg.HKEY_CURRENT_USER,
-                    r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+                    r'Software\Microsoft\Windows\DWM'
                 ) as key:
-                    val, _ = winreg.QueryValueEx(key, 'AppsUseLightTheme')
-                    return int(val) == 0
+                    val, _ = winreg.QueryValueEx(key, 'AccentColor')
+                    val = int(val)
+                    # Disimpan format 0xAABBGGRR
+                    r = val & 0xFF
+                    g = (val >> 8) & 0xFF
+                    b = (val >> 16) & 0xFF
+                    if (r, g, b) != (0, 0, 0):
+                        return QColor(r, g, b)
         except Exception:
             pass
-        return False
+        return QColor('#3B6FD8')
 
-    def resolve(self):
-        if self.mode == 'system':
-            self.resolved = 'dark' if self._system_is_dark() else 'light'
-        else:
-            self.resolved = self.mode
-        return self.resolved
+    # ---------------- mulai & terapkan ----------------
 
-    def tokens(self):
-        return DARK if self.resolved == 'dark' else LIGHT
-
-    # ---------------- subscriber ----------------
-
-    def register(self, callback):
-        """Daftarkan callback(tokens). Callback langsung dipanggil dengan tema aktif."""
-        if callback not in self._subscribers:
-            self._subscribers.append(callback)
+    def start(self, app=None):
+        self._app = app
         try:
-            callback(self.tokens())
+            qconfig.themeChanged.connect(self._on_qconfig_theme_changed)
+        except Exception:
+            pass
+        self.apply()
+
+    def apply(self):
+        theme = {
+            'light': Theme.LIGHT,
+            'dark': Theme.DARK,
+            'system': Theme.AUTO,
+        }.get(self.mode, Theme.AUTO)
+        try:
+            setTheme(theme)
+        except Exception:
+            pass
+        color = self._system_accent()
+        try:
+            setThemeColor(color, save=False)
+        except TypeError:
+            try:
+                setThemeColor(color)
+            except Exception:
+                pass
+        except Exception:
+            pass
+        self._refresh_resolved()
+
+    def _refresh_resolved(self):
+        try:
+            self.resolved = 'dark' if isDarkTheme() else 'light'
+        except Exception:
+            self.resolved = 'dark' if self.mode == 'dark' else 'light'
+        try:
+            self.themeChanged.emit(self.resolved)
         except Exception:
             pass
 
-    def unregister(self, callback):
-        try:
-            self._subscribers.remove(callback)
-        except ValueError:
-            pass
+    def _on_qconfig_theme_changed(self, *args):
+        self._refresh_resolved()
 
     # ---------------- kontrol mode ----------------
 
@@ -284,352 +249,8 @@ class ThemeManager:
     def mode_label(self):
         return MODE_LABELS.get(self.mode, 'Ikuti Sistem')
 
-    # ---------------- aplikasi gaya ----------------
+    def tokens(self):
+        return DARK if self.resolved == 'dark' else LIGHT
 
-    def start(self, root):
-        self.root = root
-        self._load_mode()
-        self.apply()
-
-    def apply(self):
-        if self.root is None:
-            return
-        self.resolve()
-        t = self.tokens()
-        root = self.root
-
-        try:
-            root.configure(bg=t['bg'])
-        except Exception:
-            pass
-
-        st = ttk.Style(root)
-        try:
-            st.theme_use('clam')
-        except Exception:
-            pass
-
-        # ---- Base ----
-        st.configure(
-            '.',
-            background=t['bg'],
-            foreground=t['text'],
-            fieldbackground=t['input_bg'],
-            bordercolor=t['border'],
-            lightcolor=t['border'],
-            darkcolor=t['border'],
-            troughcolor=t['surface_alt'],
-            focuscolor=t['accent'],
-            font=UI_FONT,
-        )
-
-        # ---- Frames & Labels ----
-        st.configure('TFrame', background=t['bg'])
-        st.configure('Surface.TFrame', background=t['surface'])
-        st.configure('Header.TFrame', background=t['surface'])
-
-        st.configure('TLabel', background=t['bg'], foreground=t['text'], font=UI_FONT)
-        st.configure('Surface.TLabel', background=t['surface'], foreground=t['text'], font=UI_FONT)
-        st.configure('Title.TLabel', background=t['bg'], foreground=t['text'], font=UI_FONT_TITLE)
-        st.configure('PanelTitle.TLabel', background=t['bg'], foreground=t['text'], font=('Segoe UI', 12, 'bold'))
-        st.configure('Section.TLabel', background=t['bg'], foreground=t['text'], font=UI_FONT_SECTION)
-        st.configure('Subtitle.TLabel', background=t['bg'], foreground=t['text_secondary'], font=UI_FONT_SMALL)
-        st.configure('Muted.TLabel', background=t['bg'], foreground=t['text_muted'], font=UI_FONT_SMALL)
-        st.configure('SurfaceMuted.TLabel', background=t['surface'], foreground=t['text_muted'], font=UI_FONT_SMALL)
-        st.configure('SurfaceSubtitle.TLabel', background=t['surface'], foreground=t['text_secondary'], font=UI_FONT_SMALL)
-        st.configure('Brand.TLabel', background=t['surface'], foreground=t['text'], font=('Segoe UI', 13, 'bold'))
-        st.configure('HeaderMuted.TLabel', background=t['surface'], foreground=t['text_muted'], font=UI_FONT_SMALL)
-        st.configure('Status.TLabel', background=t['bg'], foreground=t['text_secondary'], font=UI_FONT_SMALL)
-        st.configure('StatusMuted.TLabel', background=t['bg'], foreground=t['text_muted'], font=UI_FONT_SMALL)
-        st.configure('StatusSuccess.TLabel', background=t['bg'], foreground=t['success'], font=UI_FONT_SMALL)
-        st.configure('StatusError.TLabel', background=t['bg'], foreground=t['danger'], font=UI_FONT_SMALL)
-        st.configure('StatusInfo.TLabel', background=t['bg'], foreground=t['accent'], font=UI_FONT_SMALL)
-        st.configure('Footer.TLabel', background=t['surface'], foreground=t['text_muted'], font=('Segoe UI', 8))
-
-        # ---- Buttons ----
-        st.configure(
-            'TButton',
-            background=t['surface'],
-            foreground=t['text'],
-            bordercolor=t['border'],
-            lightcolor=t['surface'],
-            darkcolor=t['surface'],
-            relief='flat',
-            padding=(12, 6),
-            font=UI_FONT,
-            focuscolor=t['accent'],
-        )
-        st.map(
-            'TButton',
-            background=[('disabled', t['surface_alt']), ('pressed', t['surface_alt']), ('active', t['surface_alt'])],
-            foreground=[('disabled', t['text_muted'])],
-            bordercolor=[('focus', t['accent']), ('active', t['border'])],
-        )
-
-        st.configure(
-            'Primary.TButton',
-            background=t['accent'],
-            foreground=t['accent_fg'],
-            bordercolor=t['accent'],
-            lightcolor=t['accent'],
-            darkcolor=t['accent'],
-            relief='flat',
-            padding=(14, 7),
-            font=UI_FONT_BOLD,
-            focuscolor=t['accent'],
-        )
-        st.map(
-            'Primary.TButton',
-            background=[('disabled', t['surface_alt']), ('pressed', t['accent_hover']), ('active', t['accent_hover'])],
-            foreground=[('disabled', t['text_muted'])],
-            bordercolor=[('disabled', t['border']), ('pressed', t['accent_hover']), ('active', t['accent_hover'])],
-        )
-
-        st.configure(
-            'Secondary.TButton',
-            background=t['surface'],
-            foreground=t['text'],
-            bordercolor=t['border'],
-            lightcolor=t['surface'],
-            darkcolor=t['surface'],
-            padding=(12, 6),
-        )
-        st.map(
-            'Secondary.TButton',
-            background=[('active', t['surface_alt']), ('pressed', t['surface_alt']), ('disabled', t['surface'])],
-            foreground=[('disabled', t['text_muted'])],
-        )
-
-        st.configure(
-            'Ghost.TButton',
-            background=t['bg'],
-            foreground=t['text_secondary'],
-            bordercolor=t['bg'],
-            lightcolor=t['bg'],
-            darkcolor=t['bg'],
-            padding=(8, 4),
-            relief='flat',
-        )
-        st.map(
-            'Ghost.TButton',
-            background=[('active', t['surface_alt']), ('pressed', t['surface_alt'])],
-            foreground=[('active', t['text'])],
-        )
-
-        st.configure(
-            'Danger.TButton',
-            background=t['surface'],
-            foreground=t['danger'],
-            bordercolor=t['border'],
-            lightcolor=t['surface'],
-            darkcolor=t['surface'],
-            padding=(12, 6),
-        )
-        st.map(
-            'Danger.TButton',
-            background=[('active', t['danger_bg']), ('pressed', t['danger_bg'])],
-        )
-
-        # ---- Inputs ----
-        st.configure(
-            'TEntry',
-            fieldbackground=t['input_bg'],
-            foreground=t['text'],
-            bordercolor=t['border'],
-            lightcolor=t['border'],
-            darkcolor=t['border'],
-            insertcolor=t['text'],
-            padding=(8, 6),
-        )
-        st.map(
-            'TEntry',
-            fieldbackground=[('disabled', t['surface_alt'])],
-            foreground=[('disabled', t['text_muted'])],
-            bordercolor=[('focus', t['accent'])],
-        )
-
-        st.configure(
-            'TCombobox',
-            fieldbackground=t['input_bg'],
-            background=t['surface'],
-            foreground=t['text'],
-            arrowcolor=t['text_secondary'],
-            bordercolor=t['border'],
-            lightcolor=t['border'],
-            darkcolor=t['border'],
-            padding=(8, 5),
-        )
-        st.map(
-            'TCombobox',
-            fieldbackground=[('readonly', t['input_bg']), ('disabled', t['surface_alt'])],
-            foreground=[('readonly', t['text']), ('disabled', t['text_muted'])],
-            selectbackground=[('readonly', t['input_bg'])],
-            selectforeground=[('readonly', t['text'])],
-            bordercolor=[('focus', t['accent'])],
-        )
-
-        # ---- Notebook ----
-        st.configure('TNotebook', background=t['bg'], borderwidth=0, tabmargins=(0, 0, 0, 0))
-        st.configure(
-            'TNotebook.Tab',
-            background=t['bg'],
-            foreground=t['text_secondary'],
-            padding=(14, 8),
-            borderwidth=0,
-            lightcolor=t['bg'],
-            darkcolor=t['bg'],
-            font=UI_FONT,
-        )
-        st.map(
-            'TNotebook.Tab',
-            background=[('selected', t['surface']), ('active', t['surface_alt'])],
-            foreground=[('selected', t['text']), ('active', t['text'])],
-        )
-
-        # ---- Treeview ----
-        st.configure(
-            'Treeview',
-            background=t['surface'],
-            fieldbackground=t['surface'],
-            foreground=t['text'],
-            bordercolor=t['border'],
-            lightcolor=t['border'],
-            darkcolor=t['border'],
-            rowheight=30,
-            font=UI_FONT,
-        )
-        st.map(
-            'Treeview',
-            background=[('selected', t['accent_soft'])],
-            foreground=[('selected', t['text'])],
-        )
-        st.configure(
-            'Treeview.Heading',
-            background=t['surface_alt'],
-            foreground=t['text_secondary'],
-            relief='flat',
-            padding=(8, 6),
-            font=('Segoe UI', 9, 'bold'),
-            bordercolor=t['border'],
-        )
-        st.map('Treeview.Heading', background=[('active', t['border'])])
-
-        # ---- Scrollbar ----
-        for orient in ('Vertical', 'Horizontal'):
-            st.configure(
-                f'{orient}.TScrollbar',
-                background=t['surface_alt'],
-                troughcolor=t['bg'],
-                bordercolor=t['bg'],
-                lightcolor=t['surface_alt'],
-                darkcolor=t['surface_alt'],
-                arrowcolor=t['text_muted'],
-                relief='flat',
-            )
-            st.map(f'{orient}.TScrollbar', background=[('active', t['border'])])
-
-        # ---- Separator / Paned / Radiobutton / Checkbutton / LabelFrame ----
-        st.configure('TSeparator', background=t['border'])
-        st.configure('TPanedwindow', background=t['bg'])
-
-        st.configure(
-            'TRadiobutton',
-            background=t['bg'],
-            foreground=t['text'],
-            focuscolor=t['bg'],
-            font=UI_FONT,
-        )
-        st.map(
-            'TRadiobutton',
-            background=[('active', t['bg'])],
-            indicatorcolor=[('selected', t['accent']), ('!selected', t['surface'])],
-        )
-        st.configure(
-            'TCheckbutton',
-            background=t['bg'],
-            foreground=t['text'],
-            focuscolor=t['bg'],
-            font=UI_FONT,
-        )
-        st.map(
-            'TCheckbutton',
-            background=[('active', t['bg'])],
-            indicatorcolor=[('selected', t['accent']), ('!selected', t['surface'])],
-        )
-
-        st.configure(
-            'TLabelframe',
-            background=t['bg'],
-            bordercolor=t['border'],
-            lightcolor=t['border'],
-            darkcolor=t['border'],
-            relief='solid',
-            borderwidth=1,
-            padding=10,
-        )
-        st.configure(
-            'TLabelframe.Label',
-            background=t['bg'],
-            foreground=t['text_secondary'],
-            font=('Segoe UI', 9, 'bold'),
-        )
-
-        # ---- Menubutton (toggle tema) ----
-        st.configure(
-            'TMenubutton',
-            background=t['surface'],
-            foreground=t['text'],
-            bordercolor=t['border'],
-            lightcolor=t['surface'],
-            darkcolor=t['surface'],
-            arrowcolor=t['text_secondary'],
-            padding=(10, 5),
-            relief='flat',
-            font=UI_FONT,
-        )
-        st.map(
-            'TMenubutton',
-            background=[('active', t['surface_alt'])],
-            bordercolor=[('active', t['border'])],
-        )
-
-        # ---- Database options untuk widget klasik (Menu, Combobox list, Text) ----
-        for pattern, value in (
-            ('*Menu.background', t['surface']),
-            ('*Menu.foreground', t['text']),
-            ('*Menu.activeBackground', t['accent_soft']),
-            ('*Menu.activeForeground', t['text']),
-            ('*Menu.disabledForeground', t['text_muted']),
-            ('*Menu.bd', '0'),
-            ('*Menu.relief', 'flat'),
-            ('*TCombobox*Listbox.background', t['surface']),
-            ('*TCombobox*Listbox.foreground', t['text']),
-            ('*TCombobox*Listbox.selectBackground', t['accent_soft']),
-            ('*TCombobox*Listbox.selectForeground', t['text']),
-        ):
-            try:
-                root.option_add(pattern, value)
-            except Exception:
-                pass
-
-        # Judul window gelap di Windows 10/11
-        self._apply_titlebar(self.resolved == 'dark')
-
-        # Beri tahu semua panel/widget yang mendaftar
-        for cb in list(self._subscribers):
-            try:
-                cb(t)
-            except Exception:
-                pass
-
-    def _apply_titlebar(self, dark: bool):
-        try:
-            if sys.platform.startswith('win'):
-                import ctypes
-                hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
-                value = ctypes.c_int(1 if dark else 0)
-                for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (baru & lama)
-                    ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                        hwnd, attr, ctypes.byref(value), ctypes.sizeof(value))
-        except Exception:
-            pass
+    def is_dark(self):
+        return self.resolved == 'dark'

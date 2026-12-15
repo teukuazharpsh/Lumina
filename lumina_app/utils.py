@@ -1,4 +1,4 @@
-"""Helper umum aplikasi Lumina."""
+"""Helper umum aplikasi Lumina (PySide6)."""
 
 import os
 import re
@@ -6,8 +6,6 @@ import sys
 import platform
 import subprocess
 from pathlib import Path
-
-from tkinter import messagebox
 
 from .constants import FILE_ICONS, DEFAULT_FILE_ICON
 
@@ -17,7 +15,7 @@ def file_icon(name: str) -> str:
 
 
 def open_with_default_app(path: str):
-    """Membuka file/folder dengan software default OS (bukan cuma tab browser)."""
+    """Membuka file/folder dengan software default OS."""
     try:
         system = platform.system()
         if system == 'Windows':
@@ -27,11 +25,26 @@ def open_with_default_app(path: str):
         else:
             subprocess.run(['xdg-open', path], check=False)
     except Exception as e:
-        messagebox.showerror('Gagal membuka', str(e))
+        try:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(None, 'Gagal membuka', str(e))
+        except Exception:
+            pass
+
+
+def copy_to_clipboard(text):
+    """Salin teks ke clipboard sistem (fungsi ini kompatibel dengan pemanggilan lama)."""
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is not None:
+            app.clipboard().setText(str(text))
+    except Exception:
+        pass
 
 
 def get_persistent_dir() -> Path:
-    """Direktori persisten untuk file milik aplikasi (token.json, news_feeds.json, dll.).
+    """Direktori persisten untuk file milik aplikasi (token.json, news_feeds.json, settings.json).
     - Mode .exe (frozen): folder tempat .exe berada.
     - Mode .py: folder root proyek (satu tingkat di atas package `lumina_app/`)."""
     if getattr(sys, 'frozen', False):
@@ -40,23 +53,18 @@ def get_persistent_dir() -> Path:
 
 
 def get_app_base_dirs():
-    """Mengembalikan daftar path direktori tempat aplikasi berada (support mode .py dan PyInstaller .exe)."""
+    """Mengembalikan daftar path direktori tempat aplikasi berada (mode .py dan PyInstaller .exe)."""
     dirs = []
-    # 1. PyInstaller bundled temp directory (_MEIPASS jika dibundle via --add-data)
     if hasattr(sys, '_MEIPASS'):
         dirs.append(Path(sys._MEIPASS))
-    # 2. Direktori tempat file .exe berada (saat dijalankan sebagai .exe)
     if getattr(sys, 'frozen', False):
         dirs.append(Path(sys.executable).resolve().parent)
-    # 3. Direktori package ini + folder root proyek (satu level di atasnya)
     if '__file__' in globals():
         pkg_dir = Path(os.path.dirname(os.path.abspath(__file__)))
         dirs.append(pkg_dir)
         dirs.append(pkg_dir.parent)
-    # 4. Current working directory
     dirs.append(Path.cwd())
 
-    # Filter unique paths sambil menjaga urutan
     seen = set()
     unique_dirs = []
     for d in dirs:
@@ -67,18 +75,8 @@ def get_app_base_dirs():
     return unique_dirs
 
 
-def copy_to_clipboard(root, text: str):
-    root.clipboard_clear()
-    root.clipboard_append(text)
-    root.update()  # supaya isi clipboard tetap ada walau aplikasi ditutup
-
-
 def to_csv_export_url(sheet_url: str) -> str:
-    """
-    Ubah link Google Spreadsheet biasa (.../d/<ID>/edit#gid=<GID>) menjadi
-    URL export CSV publik. Spreadsheet WAJIB di-share "Anyone with the link
-    can view", karena tidak pakai login/API key sama sekali.
-    """
+    """Ubah link Google Spreadsheet biasa menjadi URL export CSV publik."""
     id_match = re.search(r'/d/([a-zA-Z0-9-_]+)', sheet_url)
     if not id_match:
         raise ValueError('Link Google Spreadsheet tidak valid (ID tidak ditemukan).')
@@ -89,11 +87,7 @@ def to_csv_export_url(sheet_url: str) -> str:
 
 
 def parse_drive_folder_id(url: str) -> str:
-    """
-    Ekstrak folder ID dari link Google Drive folder.
-    Format: https://drive.google.com/drive/folders/<FOLDER_ID>
-    atau   https://drive.google.com/drive/u/0/folders/<FOLDER_ID>
-    """
+    """Ekstrak folder ID dari link Google Drive folder."""
     m = re.search(r'/folders/([a-zA-Z0-9_-]+)', url)
     if not m:
         raise ValueError('Link folder Google Drive tidak valid (ID tidak ditemukan).\n'
@@ -102,15 +96,7 @@ def parse_drive_folder_id(url: str) -> str:
 
 
 def build_tree_text(root_name: str, snapshot) -> str:
-    """
-    Bangun representasi teks ASCII dari snapshot tree, format mirip perintah `tree`:
-
-        root_name
-        ├── file1.md
-        ├── folder
-        │   └── file2.md
-        └── file3.md
-    """
+    """Bangun representasi teks ASCII dari snapshot tree."""
     lines = [root_name]
 
     def walk(entries, prefix: str):

@@ -1,4 +1,4 @@
-"""Panel To Do List interaktif dengan sinkronisasi ke Google Spreadsheet (sheet ToDoList)."""
+"""Halaman To Do List (PySide6 + Fluent Widgets) dengan sinkronisasi Google Spreadsheet."""
 
 import io
 import csv
@@ -9,22 +9,30 @@ import threading
 import urllib.request
 import webbrowser
 
-import tkinter as tk
-from tkinter import ttk, messagebox
+from PySide6.QtCore import Qt, QTimer, QDate
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTableWidgetItem,
+    QAbstractItemView, QMessageBox, QHeaderView, QDialog,
+)
+from qfluentwidgets import (
+    PushButton, PrimaryPushButton, LineEdit, ComboBox, TextEdit, PlainTextEdit,
+    CheckBox, BodyLabel, StrongBodyLabel, CaptionLabel, SimpleCardWidget,
+    TableWidget, RoundMenu, Action, FluentIcon as FIF,
+)
 
 from .constants import (
     STUDYLOG_SPREADSHEET_ID,
     STUDYLOG_APPS_SCRIPT_URL,
     TODO_CHAT_ID,
 )
-from .calendar_dialog import CalendarDialog
-from .theme import style_text, style_menu
+from .calendar_dialog import create_date_picker, picker_text, set_picker_date
+from .qt_utils import ui_call
 
 
-class ToDoListPanel(ttk.Frame):
+class ToDoListPanel(QWidget):
     """Panel To Do List interaktif dengan sinkronisasi ke Google Spreadsheet (sheet ToDoList)."""
 
-    PRIORITY_ICONS = {'Tinggi': '🔴', 'Sedang': '🟡', 'Rendah': '🟢'}
     CATEGORIES = ['Kuliah', 'Pribadi', 'Mechafest', 'Eskul Robotik']
     PRIORITIES = ['Tinggi', 'Sedang', 'Rendah']
 
@@ -33,211 +41,244 @@ class ToDoListPanel(ttk.Frame):
         self.app = app
         self.todo_items = []
         self.is_busy = False
-        self._tokens = self.app.theme.tokens()
         self._build_ui()
-        try:
-            self.app.theme.register(self._apply_theme)
-        except Exception:
-            pass
-        self.after(800, self.refresh_from_sheet)
+        QTimer.singleShot(800, self.refresh_from_sheet)
 
-    def _apply_theme(self, t):
-        self._tokens = t
-        style_text(self.input_detail_text, t, bg_key='surface')
-        style_text(self.detail_content, t, bg_key='surface_alt')
-        try:
-            self.tree.tag_configure('done', foreground=t['text_muted'])
-            self.tree.tag_configure('overdue', foreground=t['danger'])
-        except Exception:
-            pass
+    # ---------------- UI ----------------
 
     def _build_ui(self):
-        # Header
-        header = ttk.Frame(self)
-        header.pack(fill='x', padx=12, pady=(10, 6))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 10)
+        layout.setSpacing(8)
 
-        title_box = ttk.Frame(header)
-        title_box.pack(side='left', fill='x', expand=True)
-        ttk.Label(title_box, text='To Do List', style='PanelTitle.TLabel').pack(anchor='w')
-        ttk.Label(title_box, text='Tersinkronisasi dengan Google Spreadsheet. Klik item untuk melihat detail, klik 2x untuk mengubah status.', style='Subtitle.TLabel').pack(anchor='w')
+        header = QVBoxLayout()
+        header.setSpacing(2)
+        header.addWidget(StrongBodyLabel('To Do List', self))
+        header.addWidget(CaptionLabel(
+            'Tersinkronisasi dengan Google Spreadsheet. Klik item untuk melihat detail, klik 2x untuk mengubah status.', self))
+        layout.addLayout(header)
 
-        # Main PanedWindow
-        paned = ttk.PanedWindow(self, orient='horizontal')
-        paned.pack(fill='both', expand=True, padx=12, pady=(0, 10))
+        splitter = QSplitter(Qt.Horizontal, self)
+        splitter.setChildrenCollapsible(False)
 
-        # ==========================================
-        # LEFT PANE: Form + List + Detail
-        # ==========================================
-        left_frame = ttk.Frame(paned)
-        paned.add(left_frame, weight=3)
+        # ===== KIRI =====
+        left = QWidget(splitter)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(8)
 
-        # ---- Form Input ----
-        form_frame = ttk.LabelFrame(left_frame, text='Tambah Item Baru')
-        form_frame.pack(fill='x', padx=4, pady=(0, 6))
+        # Form
+        form_card = SimpleCardWidget(left)
+        form_layout = QVBoxLayout(form_card)
+        form_layout.setContentsMargins(14, 10, 14, 12)
+        form_layout.setSpacing(6)
+        form_layout.addWidget(StrongBodyLabel('Tambah Item Baru', form_card))
 
-        form_pad = {'padx': 10, 'pady': 4}
+        judul_row = QHBoxLayout()
+        judul_row.addWidget(BodyLabel('Judul', form_card))
+        self.judul_edit = LineEdit(form_card)
+        self.judul_edit.setPlaceholderText('Judul item...')
+        judul_row.addWidget(self.judul_edit, 1)
+        form_layout.addLayout(judul_row)
 
-        # Judul
-        judul_row = ttk.Frame(form_frame)
-        judul_row.pack(fill='x', **form_pad)
-        ttk.Label(judul_row, text='Judul:', width=10, anchor='w').pack(side='left')
-        self.judul_var = tk.StringVar()
-        self.judul_entry = ttk.Entry(judul_row, textvariable=self.judul_var)
-        self.judul_entry.pack(side='left', fill='x', expand=True)
+        detail_row = QHBoxLayout()
+        detail_row.setAlignment(Qt.AlignTop)
+        detail_lbl = BodyLabel('Detail', form_card)
+        detail_lbl.setAlignment(Qt.AlignTop)
+        detail_row.addWidget(detail_lbl)
+        self.detail_edit = TextEdit(form_card)
+        self.detail_edit.setFixedHeight(70)
+        self.detail_edit.setPlaceholderText('Detail / keterangan (opsional)')
+        detail_row.addWidget(self.detail_edit, 1)
+        form_layout.addLayout(detail_row)
+
+        opt_row = QHBoxLayout()
+        opt_row.setSpacing(8)
+        opt_row.addWidget(BodyLabel('Kategori', form_card))
+        self.kategori_cb = ComboBox(form_card)
+        self.kategori_cb.addItems(self.CATEGORIES)
+        opt_row.addWidget(self.kategori_cb)
+        opt_row.addWidget(BodyLabel('Prioritas', form_card))
+        self.prioritas_cb = ComboBox(form_card)
+        self.prioritas_cb.addItems(self.PRIORITIES)
+        self.prioritas_cb.setCurrentText('Sedang')
+        opt_row.addWidget(self.prioritas_cb)
+        opt_row.addStretch(1)
+        form_layout.addLayout(opt_row)
+
+        dl_row = QHBoxLayout()
+        dl_row.setSpacing(6)
+        dl_row.addWidget(BodyLabel('Deadline', form_card))
+        self.date_picker = create_date_picker('', default_offset=1)
+        dl_row.addWidget(self.date_picker)
+        self.no_deadline_cb = CheckBox('Tanpa deadline', form_card)
+        dl_row.addWidget(self.no_deadline_cb)
+        b_besok = PushButton('Besok', form_card)
+        b_besok.clicked.connect(lambda: self._set_date_offset(1))
+        dl_row.addWidget(b_besok)
+        b_3 = PushButton('+3 Hari', form_card)
+        b_3.clicked.connect(lambda: self._set_date_offset(3))
+        dl_row.addWidget(b_3)
+        b_7 = PushButton('+7 Hari', form_card)
+        b_7.clicked.connect(lambda: self._set_date_offset(7))
+        dl_row.addWidget(b_7)
+        dl_row.addStretch(1)
+        form_layout.addLayout(dl_row)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+        self.add_btn = PrimaryPushButton('Tambah Item', form_card)
+        self.add_btn.clicked.connect(self.add_todo_item)
+        btn_row.addWidget(self.add_btn)
+        self.reset_btn = PushButton('Reset Form', form_card)
+        self.reset_btn.clicked.connect(self.reset_form)
+        btn_row.addWidget(self.reset_btn)
+        self.form_status_var = CaptionLabel('', form_card)
+        btn_row.addWidget(self.form_status_var, 1)
+        form_layout.addLayout(btn_row)
+        left_layout.addWidget(form_card)
+
+        # Table daftar
+        tree_card = SimpleCardWidget(left)
+        tree_layout = QVBoxLayout(tree_card)
+        tree_layout.setContentsMargins(14, 10, 14, 12)
+        tree_layout.setSpacing(6)
+        tree_layout.addWidget(StrongBodyLabel('Daftar To Do', tree_card))
+
+        self.table = TableWidget(tree_card)
+        self.table.setColumnCount(6)
+        self.table.setHorizontalHeaderLabels(['Status', 'ID', 'Judul', 'Deadline', 'Kategori', 'Prioritas'])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.cellDoubleClicked.connect(self._on_double_clicked)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._on_context_menu)
+        tree_layout.addWidget(self.table, 1)
+        tree_layout.addWidget(CaptionLabel(
+            'Klik = lihat detail · Klik 2x = ubah status · Klik kanan = menu', tree_card))
+        left_layout.addWidget(tree_card, 1)
 
         # Detail
-        detail_input_row = ttk.Frame(form_frame)
-        detail_input_row.pack(fill='x', **form_pad)
-        ttk.Label(detail_input_row, text='Detail:', width=10, anchor='nw').pack(side='left', anchor='nw')
-        self.input_detail_text = tk.Text(detail_input_row, wrap='word', font=('Segoe UI', 9), height=3)
-        self.input_detail_text.pack(side='left', fill='x', expand=True)
+        detail_card = SimpleCardWidget(left)
+        detail_layout = QVBoxLayout(detail_card)
+        detail_layout.setContentsMargins(14, 10, 14, 12)
+        detail_layout.setSpacing(4)
+        detail_layout.addWidget(StrongBodyLabel('Detail Kegiatan', detail_card))
+        self.detail_info_lbl = BodyLabel('Klik pada item di daftar untuk melihat detail...', detail_card)
+        self.detail_info_lbl.setWordWrap(True)
+        detail_layout.addWidget(self.detail_info_lbl)
+        self.detail_text = PlainTextEdit(detail_card)
+        self.detail_text.setReadOnly(True)
+        self.detail_text.setFixedHeight(80)
+        detail_layout.addWidget(self.detail_text)
+        left_layout.addWidget(detail_card)
 
-        # Kategori + Prioritas
-        cat_pri_row = ttk.Frame(form_frame)
-        cat_pri_row.pack(fill='x', **form_pad)
-        ttk.Label(cat_pri_row, text='Kategori:', width=10, anchor='w').pack(side='left')
-        self.kategori_var = tk.StringVar(value='Kuliah')
-        ttk.Combobox(cat_pri_row, textvariable=self.kategori_var, values=self.CATEGORIES, state='readonly', width=12).pack(side='left', padx=(0, 12))
-        ttk.Label(cat_pri_row, text='Prioritas:').pack(side='left', padx=(0, 4))
-        self.prioritas_var = tk.StringVar(value='Sedang')
-        ttk.Combobox(cat_pri_row, textvariable=self.prioritas_var, values=self.PRIORITIES, state='readonly', width=10).pack(side='left')
+        # ===== KANAN =====
+        right = QWidget(splitter)
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(8)
 
-        # Deadline (Tanggal Tenggat)
-        dl_row = ttk.Frame(form_frame)
-        dl_row.pack(fill='x', **form_pad)
-        ttk.Label(dl_row, text='Deadline:', width=10, anchor='w').pack(side='left')
-        self.deadline_var = tk.StringVar()
-        self.deadline_entry = ttk.Entry(dl_row, textvariable=self.deadline_var, width=13)
-        self.deadline_entry.pack(side='left', padx=(0, 4))
-        self.deadline_entry.bind('<Double-Button-1>', lambda e: self.open_calendar())
-        ttk.Button(dl_row, text='Kalender', style='Secondary.TButton', command=self.open_calendar).pack(side='left', padx=(0, 4))
-        ttk.Button(dl_row, text='Besok', style='Ghost.TButton', command=lambda: self._set_deadline_offset(1)).pack(side='left', padx=2)
-        ttk.Button(dl_row, text='+3 Hari', style='Ghost.TButton', command=lambda: self._set_deadline_offset(3)).pack(side='left', padx=2)
-        ttk.Button(dl_row, text='+7 Hari', style='Ghost.TButton', command=lambda: self._set_deadline_offset(7)).pack(side='left', padx=2)
-        ttk.Button(dl_row, text='Kosongkan', style='Ghost.TButton', command=lambda: self.deadline_var.set('')).pack(side='left', padx=2)
+        stats_card = SimpleCardWidget(right)
+        stats_layout = QVBoxLayout(stats_card)
+        stats_layout.setContentsMargins(14, 10, 14, 12)
+        stats_layout.setSpacing(6)
+        stats_layout.addWidget(StrongBodyLabel('Statistik', stats_card))
+        self.stats_label = BodyLabel('Memuat data...', stats_card)
+        self.stats_label.setWordWrap(True)
+        stats_layout.addWidget(self.stats_label)
+        right_layout.addWidget(stats_card)
 
-        # Buttons
-        btn_row = ttk.Frame(form_frame)
-        btn_row.pack(fill='x', padx=10, pady=(4, 8))
-        ttk.Button(btn_row, text='Tambah Item', style='Primary.TButton', command=self.add_todo_item).pack(side='left', padx=(0, 6))
-        ttk.Button(btn_row, text='Reset Form', style='Secondary.TButton', command=self.reset_form).pack(side='left')
-        self.form_status_var = tk.StringVar(value='')
-        ttk.Label(btn_row, textvariable=self.form_status_var, style='StatusMuted.TLabel').pack(side='left', padx=(10, 0), fill='x', expand=True)
+        filter_card = SimpleCardWidget(right)
+        filter_layout = QVBoxLayout(filter_card)
+        filter_layout.setContentsMargins(14, 10, 14, 12)
+        filter_layout.setSpacing(6)
+        filter_layout.addWidget(StrongBodyLabel('Filter', filter_card))
+        filter_layout.addWidget(BodyLabel('Status', filter_card))
+        self.filter_status_cb = ComboBox(filter_card)
+        self.filter_status_cb.addItems(['Semua', 'Belum Selesai', 'Sudah Selesai'])
+        self.filter_status_cb.currentTextChanged.connect(self._populate_tableview)
+        filter_layout.addWidget(self.filter_status_cb)
+        filter_layout.addWidget(BodyLabel('Kategori', filter_card))
+        self.filter_kategori_cb = ComboBox(filter_card)
+        self.filter_kategori_cb.addItems(['Semua'] + self.CATEGORIES)
+        self.filter_kategori_cb.currentTextChanged.connect(self._populate_tableview)
+        filter_layout.addWidget(self.filter_kategori_cb)
+        filter_layout.addWidget(BodyLabel('Prioritas', filter_card))
+        self.filter_prioritas_cb = ComboBox(filter_card)
+        self.filter_prioritas_cb.addItems(['Semua'] + self.PRIORITIES)
+        self.filter_prioritas_cb.currentTextChanged.connect(self._populate_tableview)
+        filter_layout.addWidget(self.filter_prioritas_cb)
+        right_layout.addWidget(filter_card)
 
-        # ---- Treeview Daftar ----
-        tree_frame = ttk.LabelFrame(left_frame, text='Daftar To Do')
-        tree_frame.pack(fill='both', expand=True, padx=4, pady=(0, 6))
+        action_card = SimpleCardWidget(right)
+        action_layout = QVBoxLayout(action_card)
+        action_layout.setContentsMargins(14, 10, 14, 12)
+        action_layout.setSpacing(6)
+        action_layout.addWidget(StrongBodyLabel('Aksi Cepat', action_card))
+        b_refresh = PushButton(FIF.SYNC, 'Refresh dari Sheet', action_card)
+        b_refresh.clicked.connect(self.refresh_from_sheet)
+        action_layout.addWidget(b_refresh)
+        b_all = PushButton(FIF.COMPLETED, 'Centang Semua', action_card)
+        b_all.clicked.connect(self.mark_all_done)
+        action_layout.addWidget(b_all)
+        b_del = PushButton(FIF.DELETE, 'Hapus Selesai', action_card)
+        b_del.clicked.connect(self.delete_completed)
+        action_layout.addWidget(b_del)
+        b_sheet = PushButton(FIF.DOCUMENT, 'Buka Spreadsheet', action_card)
+        b_sheet.clicked.connect(self.open_spreadsheet)
+        action_layout.addWidget(b_sheet)
+        right_layout.addWidget(action_card)
+        right_layout.addStretch(1)
 
-        tree_cols = ('status', 'id', 'judul', 'deadline', 'kategori', 'prioritas')
-        self.tree = ttk.Treeview(tree_frame, columns=tree_cols, show='headings', selectmode='browse', height=8)
-        self.tree.heading('status', text='Status')
-        self.tree.heading('id', text='ID')
-        self.tree.heading('judul', text='Judul')
-        self.tree.heading('deadline', text='Deadline')
-        self.tree.heading('kategori', text='Kategori')
-        self.tree.heading('prioritas', text='Prioritas')
+        splitter.addWidget(left)
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([780, 420])
+        layout.addWidget(splitter, 1)
 
-        self.tree.column('status', width=50, anchor='center', minwidth=50)
-        self.tree.column('id', width=35, anchor='center', minwidth=35)
-        self.tree.column('judul', width=220, anchor='w', minwidth=100)
-        self.tree.column('deadline', width=100, anchor='center', minwidth=70)
-        self.tree.column('kategori', width=85, anchor='center', minwidth=60)
-        self.tree.column('prioritas', width=65, anchor='center', minwidth=55)
+    # ---------------- helpers ----------------
 
-        tree_scroll = ttk.Scrollbar(tree_frame, orient='vertical', command=self.tree.yview)
-        self.tree.configure(yscrollcommand=tree_scroll.set)
-        self.tree.pack(side='left', fill='both', expand=True, padx=(4, 0), pady=4)
-        tree_scroll.pack(side='right', fill='y', padx=(0, 4), pady=4)
+    def _set_date_offset(self, days: int):
+        set_picker_date(self.date_picker, QDate.currentDate().addDays(days))
+        self.no_deadline_cb.setChecked(False)
 
-        # Treeview tag untuk item selesai dan lewat deadline
-        t = self._tokens
-        self.tree.tag_configure('done', foreground=t['text_muted'])
-        self.tree.tag_configure('overdue', foreground=t['danger'])
+    @staticmethod
+    def _parse_dl(text):
+        try:
+            parts = (text or '').strip().split('/')
+            if len(parts) == 3:
+                return datetime.date(int(parts[2]), int(parts[1]), int(parts[0]))
+        except Exception:
+            pass
+        return None
 
-        # Bind events
-        self.tree.bind('<<TreeviewSelect>>', self._on_tree_select)
-        self.tree.bind('<Double-1>', self._on_tree_double_click)
-        self.tree.bind('<Button-3>', self._on_tree_right_click)
+    def _set_form_status(self, text):
+        self.form_status_var.setText(text)
 
-        ttk.Label(tree_frame, text='Klik = lihat detail · Klik 2x = ubah status · Klik kanan = menu', style='Muted.TLabel').pack(anchor='w', padx=6, pady=(0, 4))
-
-        # ---- Detail Preview Panel ----
-        self.detail_frame = ttk.LabelFrame(left_frame, text='Detail Kegiatan')
-        self.detail_frame.pack(fill='x', padx=4, pady=(0, 4))
-
-        self.detail_info_var = tk.StringVar(value='Klik pada item di daftar untuk melihat detail...')
-        self.detail_info_lbl = ttk.Label(self.detail_frame, textvariable=self.detail_info_var, style='TLabel', wraplength=500, justify='left')
-        self.detail_info_lbl.pack(fill='x', padx=10, pady=(6, 2))
-
-        detail_scroll = ttk.Scrollbar(self.detail_frame, orient='vertical')
-        detail_scroll.pack(side='right', fill='y', padx=(0, 4), pady=(2, 8))
-        self.detail_content = tk.Text(self.detail_frame, wrap='word', font=('Consolas', 9), height=4, state='disabled', yscrollcommand=detail_scroll.set)
-        detail_scroll.config(command=self.detail_content.yview)
-        self.detail_content.pack(fill='x', padx=(10, 0), pady=(2, 8))
-
-        # ==========================================
-        # RIGHT PANE: Stats + Filter + Actions
-        # ==========================================
-        right_frame = ttk.Frame(paned)
-        paned.add(right_frame, weight=1)
-
-        # ---- Statistik ----
-        stats_box = ttk.LabelFrame(right_frame, text='Statistik')
-        stats_box.pack(fill='x', padx=4, pady=(0, 6))
-        self.stats_var = tk.StringVar(value='Memuat data...')
-        ttk.Label(stats_box, textvariable=self.stats_var, style='TLabel', justify='left').pack(padx=10, pady=8, anchor='w')
-
-        # ---- Filter ----
-        filter_box = ttk.LabelFrame(right_frame, text='Filter')
-        filter_box.pack(fill='x', padx=4, pady=(0, 6))
-
-        filter_pad = {'padx': 10, 'pady': 2}
-        ttk.Label(filter_box, text='Status:').pack(anchor='w', **filter_pad)
-        self.filter_status_var = tk.StringVar(value='Semua')
-        ttk.Combobox(filter_box, textvariable=self.filter_status_var, values=['Semua', 'Belum Selesai', 'Sudah Selesai'], state='readonly', width=16).pack(anchor='w', padx=10, pady=(0, 4))
-        self.filter_status_var.trace_add('write', lambda *a: self._populate_treeview())
-
-        ttk.Label(filter_box, text='Kategori:').pack(anchor='w', **filter_pad)
-        self.filter_kategori_var = tk.StringVar(value='Semua')
-        ttk.Combobox(filter_box, textvariable=self.filter_kategori_var, values=['Semua'] + self.CATEGORIES, state='readonly', width=16).pack(anchor='w', padx=10, pady=(0, 4))
-        self.filter_kategori_var.trace_add('write', lambda *a: self._populate_treeview())
-
-        ttk.Label(filter_box, text='Prioritas:').pack(anchor='w', **filter_pad)
-        self.filter_prioritas_var = tk.StringVar(value='Semua')
-        ttk.Combobox(filter_box, textvariable=self.filter_prioritas_var, values=['Semua'] + self.PRIORITIES, state='readonly', width=16).pack(anchor='w', padx=10, pady=(0, 8))
-        self.filter_prioritas_var.trace_add('write', lambda *a: self._populate_treeview())
-
-        # ---- Aksi Cepat ----
-        action_box = ttk.LabelFrame(right_frame, text='Aksi Cepat')
-        action_box.pack(fill='x', padx=4, pady=(0, 6))
-
-        action_pad = {'fill': 'x', 'padx': 10, 'pady': 3}
-        ttk.Button(action_box, text='Refresh dari Sheet', style='Secondary.TButton', command=self.refresh_from_sheet).pack(**action_pad)
-        ttk.Button(action_box, text='Centang Semua', style='Secondary.TButton', command=self.mark_all_done).pack(**action_pad)
-        ttk.Button(action_box, text='Hapus Selesai', style='Danger.TButton', command=self.delete_completed).pack(**action_pad)
-        ttk.Button(action_box, text='Buka Spreadsheet', style='Secondary.TButton', command=self.open_spreadsheet).pack(**action_pad)
-
-    def open_calendar(self):
-        CalendarDialog(self, self.deadline_var, self.deadline_var.get())
-
-    def _set_deadline_offset(self, days: int):
-        target = datetime.date.today() + datetime.timedelta(days=days)
-        self.deadline_var.set(target.strftime('%d/%m/%Y'))
-
-    # ==========================================
-    # DATA: Baca dari Google Spreadsheet CSV
-    # ==========================================
+    # ---------------- ambil data ----------------
 
     def refresh_from_sheet(self):
-        """Muat ulang semua data to-do dari Google Spreadsheet."""
         if self.is_busy:
             return
         self.is_busy = True
-        self.form_status_var.set('Memuat data dari Spreadsheet...')
+        self._set_form_status('Memuat data dari Spreadsheet...')
         threading.Thread(target=self._fetch_csv_thread, daemon=True).start()
 
     def _fetch_csv_thread(self):
-        url = f"https://docs.google.com/spreadsheets/d/{STUDYLOG_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=ToDoList"
+        url = (f"https://docs.google.com/spreadsheets/d/{STUDYLOG_SPREADSHEET_ID}"
+               f"/gviz/tq?tqx=out:csv&sheet=ToDoList")
         items = []
         err = ''
         try:
@@ -247,8 +288,7 @@ class ToDoListPanel(ttk.Frame):
             except Exception:
                 ctx = None
             with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
-                raw = resp.read()
-                content = raw.decode('utf-8-sig', errors='ignore')
+                content = resp.read().decode('utf-8-sig', errors='ignore')
                 reader = csv.reader(io.StringIO(content))
                 rows = list(reader)
                 if len(rows) > 1:
@@ -256,21 +296,19 @@ class ToDoListPanel(ttk.Frame):
                     has_dl = 'deadline' in header
                     dl_col = header.index('deadline') if has_dl else -1
                     stat_col = header.index('status') if 'status' in header else (7 if len(rows[1]) >= 9 else 6)
-                    done_date_col = header.index('tanggal selesai') if 'tanggal selesai' in header else (8 if len(rows[1]) >= 9 else 7)
-
+                    done_date_col = (header.index('tanggal selesai')
+                                     if 'tanggal selesai' in header
+                                     else (8 if len(rows[1]) >= 9 else 7))
                     for row in rows[1:]:
                         if len(row) >= 6 and row[0].strip():
-                            # Ambil deadline jika ada
                             if has_dl and dl_col < len(row):
                                 dl_val = row[dl_col].strip()
                             elif len(row) >= 9:
                                 dl_val = row[6].strip()
                             else:
                                 dl_val = '-'
-
                             status_val = row[stat_col].strip() if stat_col < len(row) else '0'
                             done_date_val = row[done_date_col].strip() if done_date_col < len(row) else ''
-
                             items.append({
                                 'id': row[0].strip(),
                                 'tanggal': row[1].strip() if len(row) > 1 else '',
@@ -284,102 +322,101 @@ class ToDoListPanel(ttk.Frame):
                             })
         except Exception as e:
             err = str(e)
-        self.after(0, self._on_csv_loaded, items, err)
+        ui_call(lambda: self._on_csv_loaded(items, err))
 
     def _on_csv_loaded(self, items, error):
         self.is_busy = False
         if error:
-            self.form_status_var.set(f'Gagal memuat: {error[:80]}')
+            self._set_form_status(f'Gagal memuat: {error[:80]}')
             return
         self.todo_items = items
-        self._populate_treeview()
+        self._populate_tableview()
         self._update_stats()
-        self.form_status_var.set(f'{len(items)} item dimuat dari Spreadsheet.')
+        self._set_form_status(f'{len(items)} item dimuat dari Spreadsheet.')
 
-    # ==========================================
-    # TREEVIEW: Populasi & Filter
-    # ==========================================
+    # ---------------- tabel & filter ----------------
 
     def _apply_filters(self, items):
         filtered = items[:]
-        f_status = self.filter_status_var.get()
+        f_status = self.filter_status_cb.currentText()
         if f_status == 'Belum Selesai':
             filtered = [i for i in filtered if str(i['status']) != '1']
         elif f_status == 'Sudah Selesai':
             filtered = [i for i in filtered if str(i['status']) == '1']
-        f_kat = self.filter_kategori_var.get()
+        f_kat = self.filter_kategori_cb.currentText()
         if f_kat != 'Semua':
             filtered = [i for i in filtered if i['kategori'].lower() == f_kat.lower()]
-        f_pri = self.filter_prioritas_var.get()
+        f_pri = self.filter_prioritas_cb.currentText()
         if f_pri != 'Semua':
             filtered = [i for i in filtered if i['prioritas'].lower() == f_pri.lower()]
         return filtered
 
-    def _populate_treeview(self):
-        for child in self.tree.get_children():
-            self.tree.delete(child)
+    def _populate_tableview(self, *_):
+        self.table.setRowCount(0)
         filtered = self._apply_filters(self.todo_items)
+        if not filtered:
+            self._update_stats()
+            return
+        t = self.app.theme.tokens()
         today = datetime.date.today()
-
-        for item in filtered:
-            status_icon = '✅' if str(item['status']) == '1' else '⬜'
-            pri = item.get('prioritas', 'Sedang').strip()
-            pri_icon = self.PRIORITY_ICONS.get(pri, '🟢')
-            dl_str = item.get('deadline', '-') or '-'
+        self.table.setRowCount(len(filtered))
+        for r, item in enumerate(filtered):
             is_done = str(item['status']) == '1'
-            is_overdue = False
+            status_text = 'Selesai' if is_done else 'Belum'
+            pri = (item.get('prioritas') or 'Sedang').strip()
+            dl_str = item.get('deadline', '-') or '-'
+            dl_date = self._parse_dl(dl_str)
+            is_overdue = (not is_done) and dl_date is not None and dl_date < today
 
-            if not is_done and dl_str and dl_str != '-':
-                try:
-                    parts = dl_str.split('/')
-                    if len(parts) == 3:
-                        dl_date = datetime.date(int(parts[2]), int(parts[1]), int(parts[0]))
-                        if dl_date < today:
-                            is_overdue = True
-                except Exception:
-                    pass
-
-            dl_display = f"⚠️ {dl_str}" if is_overdue else dl_str
-            tags = ()
-            if is_done:
-                tags = ('done',)
-            elif is_overdue:
-                tags = ('overdue',)
-
-            self.tree.insert('', 'end', iid=f"td_{item['id']}", values=(
-                status_icon, item['id'], item['judul'], dl_display, item['kategori'], pri_icon
-            ), tags=tags)
+            cells = [
+                status_text,
+                item['id'],
+                item['judul'],
+                dl_str,
+                item['kategori'],
+                pri,
+            ]
+            for c, val in enumerate(cells):
+                cell = QTableWidgetItem(str(val))
+                if is_done:
+                    cell.setForeground(QColor(t['text_muted']))
+                if c == 0:
+                    cell.setForeground(QColor(t['success'] if is_done else t['text_secondary']))
+                if c == 3 and is_overdue:
+                    cell.setForeground(QColor(t['danger']))
+                    cell.setText(f'Lewat: {dl_str}')
+                if c == 5 and not is_done:
+                    if pri.lower() == 'tinggi':
+                        cell.setForeground(QColor(t['danger']))
+                    elif pri.lower() == 'rendah':
+                        cell.setForeground(QColor(t['success']))
+                self.table.setItem(r, c, cell)
         self._update_stats()
 
     def _update_stats(self):
         total = len(self.todo_items)
         done = sum(1 for i in self.todo_items if str(i['status']) == '1')
         pending = total - done
-        high_pending = sum(1 for i in self.todo_items if str(i['status']) != '1' and 'tinggi' in i.get('prioritas', '').lower())
+        high_pending = sum(1 for i in self.todo_items
+                           if str(i['status']) != '1' and 'tinggi' in i.get('prioritas', '').lower())
         overdue_count = 0
         today = datetime.date.today()
         for i in self.todo_items:
             if str(i['status']) != '1':
-                dl = i.get('deadline', '')
-                if dl and dl != '-':
-                    try:
-                        p = dl.split('/')
-                        if len(p) == 3 and datetime.date(int(p[2]), int(p[1]), int(p[0])) < today:
-                            overdue_count += 1
-                    except Exception:
-                        pass
+                dl = self._parse_dl(i.get('deadline', ''))
+                if dl and dl < today:
+                    overdue_count += 1
+        lines = [
+            f'Total: {total}',
+            f'Selesai: {done}',
+            f'Belum: {pending}',
+            f'Prioritas Tinggi (belum): {high_pending}',
+        ]
+        if overdue_count:
+            lines.append(f'Lewat Deadline: {overdue_count}')
+        self.stats_label.setText('\n'.join(lines))
 
-        overdue_line = f"\n⚠️ Lewat Deadline: {overdue_count}" if overdue_count > 0 else ""
-        self.stats_var.set(
-            f"📦 Total: {total}\n"
-            f"✅ Selesai: {done}\n"
-            f"⬜ Belum: {pending}\n"
-            f"🔴 Prioritas Tinggi (belum): {high_pending}{overdue_line}"
-        )
-
-    # ==========================================
-    # EVENT HANDLERS: Klik, Double-Klik, Klik Kanan
-    # ==========================================
+    # ---------------- interaksi ----------------
 
     def _find_item(self, item_id):
         for item in self.todo_items:
@@ -387,194 +424,207 @@ class ToDoListPanel(ttk.Frame):
                 return item
         return None
 
-    def _on_tree_select(self, event):
-        selected = self.tree.selection()
-        if not selected:
-            return
-        item_id = selected[0].replace('td_', '')
-        item = self._find_item(item_id)
+    def _selected_item(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        row = rows[0].row()
+        id_cell = self.table.item(row, 1)
+        if id_cell is None:
+            return None
+        return self._find_item(id_cell.text())
+
+    def _on_selection_changed(self):
+        item = self._selected_item()
         if item:
             self._show_detail(item)
 
     def _show_detail(self, item):
         pri = item.get('prioritas', 'Sedang')
-        pri_icon = self.PRIORITY_ICONS.get(pri, '🟢')
-        status_text = '✅ Sudah Selesai' if str(item['status']) == '1' else '⬜ Belum Selesai'
-        tgl_selesai = f"   📅 Selesai: {item['tanggal_selesai']}" if item.get('tanggal_selesai') else ''
+        status_text = 'Sudah Selesai' if str(item['status']) == '1' else 'Belum Selesai'
         dl = item.get('deadline', '-') or '-'
-        dl_info = f"   ⏰ Deadline: {dl}" if dl and dl != '-' else ''
+        tgl_selesai = f"   Selesai: {item['tanggal_selesai']}" if item.get('tanggal_selesai') else ''
         info = (
-            f"📌 {item['judul']}\n"
-            f"🏷️ Kategori: {item['kategori']}   ⚡ Prioritas: {pri_icon} {pri}{dl_info}\n"
-            f"📅 Dibuat: {item['tanggal']}   Status: {status_text}{tgl_selesai}"
+            f"ID {item['id']} · {item['judul']}\n"
+            f"Kategori: {item['kategori']}   Prioritas: {pri}   Deadline: {dl}\n"
+            f"Dibuat: {item['tanggal']}   Status: {status_text}{tgl_selesai}"
         )
-        self.detail_info_var.set(info)
-        detail_text = item.get('detail', '') or '(Tidak ada detail/keterangan)'
-        self.detail_content.configure(state='normal')
-        self.detail_content.delete('1.0', 'end')
-        self.detail_content.insert('1.0', f"📝 Detail:\n{detail_text}")
-        self.detail_content.configure(state='disabled')
+        self.detail_info_lbl.setText(info)
+        detail = item.get('detail', '') or '(Tidak ada detail/keterangan)'
+        self.detail_text.setPlainText(f'Detail:\n{detail}')
 
-    def _on_tree_double_click(self, event):
-        selected = self.tree.selection()
-        if not selected:
+    def _on_double_clicked(self, row, _col):
+        id_cell = self.table.item(row, 1)
+        if id_cell is None:
             return
-        item_id = selected[0].replace('td_', '')
-        item = self._find_item(item_id)
+        item = self._find_item(id_cell.text())
         if item:
             new_status = '0' if str(item['status']) == '1' else '1'
             label = 'Selesai' if new_status == '1' else 'Belum'
-            self._send_todo_command(f"/donetodo {item_id},{new_status}", f"Status ID {item_id} → {label}")
+            self._send_todo_command(f"/donetodo {item['id']},{new_status}",
+                                    f"Status ID {item['id']} → {label}")
 
-    def _on_tree_right_click(self, event):
-        item_iid = self.tree.identify_row(event.y)
-        if not item_iid:
+    def _on_context_menu(self, pos):
+        index = self.table.indexAt(pos)
+        if not index.isValid():
             return
-        self.tree.selection_set(item_iid)
-        item_id = item_iid.replace('td_', '')
+        row = index.row()
+        id_cell = self.table.item(row, 1)
+        if id_cell is None:
+            return
+        item_id = id_cell.text()
         target = self._find_item(item_id)
         if not target:
             return
-
-        menu = tk.Menu(self, tearoff=0)
+        self.table.selectRow(row)
+        menu = RoundMenu(parent=self)
         if str(target['status']) == '1':
-            menu.add_command(label='Tandai Belum Selesai', command=lambda: self._send_todo_command(f"/donetodo {item_id},0", f"Status ID {item_id} → Belum"))
+            menu.addAction(Action(FIF.CANCEL, 'Tandai Belum Selesai',
+                                  triggered=lambda checked=False: self._send_todo_command(
+                                      f'/donetodo {item_id},0', f'Status ID {item_id} → Belum')))
         else:
-            menu.add_command(label='Tandai Selesai', command=lambda: self._send_todo_command(f"/donetodo {item_id},1", f"Status ID {item_id} → Selesai"))
-        menu.add_separator()
-        menu.add_command(label='Edit Judul, Detail & Deadline', command=lambda: self._edit_item_dialog(target))
-        menu.add_separator()
-
-        pri_menu = tk.Menu(menu, tearoff=0)
+            menu.addAction(Action(FIF.COMPLETED, 'Tandai Selesai',
+                                  triggered=lambda checked=False: self._send_todo_command(
+                                      f'/donetodo {item_id},1', f'Status ID {item_id} → Selesai')))
+        menu.addSeparator()
+        menu.addAction(Action(FIF.EDIT, 'Edit Judul, Detail & Deadline',
+                              triggered=lambda checked=False: self._edit_item_dialog(target)))
+        menu.addSeparator()
         for p in self.PRIORITIES:
-            icon = self.PRIORITY_ICONS[p]
-            pri_menu.add_command(label=f'{icon} {p}', command=lambda p=p: self._send_todo_command(f"/editpritodo {item_id},{p}", f"Prioritas ID {item_id} → {p}"))
-        menu.add_cascade(label='Ubah Prioritas', menu=pri_menu)
-
-        menu.add_separator()
-        menu.add_command(label='Hapus Item', command=lambda: self._confirm_delete(item_id, target['judul']))
-        t = self._tokens
-        style_menu(menu, t)
-        style_menu(pri_menu, t)
-        menu.tk_popup(event.x_root, event.y_root)
-
-    def _edit_item_dialog(self, item):
-        t = self._tokens
-        dialog = tk.Toplevel(self)
-        dialog.title('Edit Item To-Do')
-        dialog.configure(bg=t['bg'])
-        dialog._tokens = t
-        dialog.resizable(True, True)
-        dialog.transient(self)
-        dialog.grab_set()
-
-        ttk.Label(dialog, text='Judul', style='Section.TLabel').pack(anchor='w', padx=12, pady=(10, 2))
-        judul_var = tk.StringVar(value=item['judul'])
-        judul_entry = ttk.Entry(dialog, textvariable=judul_var, width=55)
-        judul_entry.pack(fill='x', padx=12, pady=(0, 6))
-
-        ttk.Label(dialog, text='Deadline (Tanggal)', style='Section.TLabel').pack(anchor='w', padx=12, pady=(4, 2))
-        dl_frame = ttk.Frame(dialog)
-        dl_frame.pack(fill='x', padx=12, pady=(0, 6))
-        edit_dl_var = tk.StringVar(value=item.get('deadline', '') if item.get('deadline') != '-' else '')
-        ttk.Entry(dl_frame, textvariable=edit_dl_var, width=15).pack(side='left', padx=(0, 6))
-        ttk.Button(dl_frame, text='Kalender', style='Secondary.TButton', command=lambda: CalendarDialog(dialog, edit_dl_var, edit_dl_var.get())).pack(side='left', padx=(0, 4))
-        ttk.Button(dl_frame, text='Kosongkan', style='Ghost.TButton', command=lambda: edit_dl_var.set('')).pack(side='left')
-
-        ttk.Label(dialog, text='Detail / Keterangan', style='Section.TLabel').pack(anchor='w', padx=12, pady=(4, 2))
-        detail_txt = tk.Text(dialog, wrap='word', font=('Segoe UI', 9), height=6, width=55)
-        detail_txt.pack(fill='both', expand=True, padx=12, pady=(0, 6))
-        style_text(detail_txt, t, bg_key='surface')
-        detail_txt.insert('1.0', item.get('detail', ''))
-
-        def on_save():
-            new_judul = judul_var.get().strip()
-            new_detail = detail_txt.get('1.0', 'end').strip()
-            new_dl = edit_dl_var.get().strip() or '-'
-            if not new_judul:
-                messagebox.showwarning('Judul Kosong', 'Judul tidak boleh kosong.', parent=dialog)
-                return
-            # Gunakan separator khusus agar koma di dalam detail tidak pecah
-            cmd = f"/edittodo {item['id']}|||{new_judul}|||{new_detail}|||{new_dl}"
-            dialog.destroy()
-            self._send_todo_command(cmd, f"Edit ID {item['id']}")
-
-        btn_row = ttk.Frame(dialog)
-        btn_row.pack(fill='x', padx=12, pady=(4, 12))
-        ttk.Button(btn_row, text='Simpan Perubahan', style='Primary.TButton', command=on_save).pack(side='left', padx=(0, 6))
-        ttk.Button(btn_row, text='Batal', style='Secondary.TButton', command=dialog.destroy).pack(side='left')
-
-        dialog.update_idletasks()
+            menu.addAction(Action(FIF.TAG, f'Prioritas: {p}',
+                                  triggered=lambda checked=False, p=p: self._send_todo_command(
+                                      f'/editpritodo {item_id},{p}', f'Prioritas ID {item_id} → {p}')))
+        menu.addSeparator()
+        menu.addAction(Action(FIF.DELETE, 'Hapus Item',
+                              triggered=lambda checked=False: self._confirm_delete(item_id, target['judul'])))
         try:
-            pw, ph = self.winfo_width(), self.winfo_height()
-            px, py = self.winfo_rootx(), self.winfo_rooty()
-            w, h = dialog.winfo_width(), dialog.winfo_height()
-            dialog.geometry(f"+{px + max(0, (pw - w) // 2)}+{py + max(0, (ph - h) // 2)}")
+            menu.exec(self.table.viewport().mapToGlobal(pos))
         except Exception:
             pass
 
-    def _confirm_delete(self, item_id, judul):
-        if messagebox.askyesno('Hapus Item', f'Yakin ingin menghapus item:\n\n"{judul}" (ID: {item_id})?', parent=self):
-            self._send_todo_command(f"/deltodo {item_id}", f"Hapus ID {item_id}")
+    def _edit_item_dialog(self, item):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Edit Item To-Do')
+        dialog.resize(520, 380)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(8)
 
-    # ==========================================
-    # FORM ACTIONS
-    # ==========================================
+        layout.addWidget(StrongBodyLabel('Judul', dialog))
+        judul_edit = LineEdit(dialog)
+        judul_edit.setText(item.get('judul', ''))
+        layout.addWidget(judul_edit)
+
+        layout.addWidget(StrongBodyLabel('Deadline', dialog))
+        dl_row = QHBoxLayout()
+        old_dl = item.get('deadline', '') if item.get('deadline') != '-' else ''
+        picker = create_date_picker(old_dl, default_offset=1)
+        dl_row.addWidget(picker)
+        no_dl_cb = CheckBox('Tanpa deadline', dialog)
+        no_dl_cb.setChecked(not old_dl)
+        dl_row.addWidget(no_dl_cb)
+        dl_row.addStretch(1)
+        layout.addLayout(dl_row)
+
+        layout.addWidget(StrongBodyLabel('Detail / Keterangan', dialog))
+        detail_edit = TextEdit(dialog)
+        detail_edit.setPlainText(item.get('detail', ''))
+        layout.addWidget(detail_edit, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        cancel_btn = PushButton('Batal', dialog)
+        cancel_btn.clicked.connect(dialog.reject)
+        btn_row.addWidget(cancel_btn)
+        save_btn = PrimaryPushButton('Simpan Perubahan', dialog)
+        btn_row.addWidget(save_btn)
+        layout.addLayout(btn_row)
+
+        def on_save():
+            new_judul = judul_edit.text().strip()
+            if not new_judul:
+                QMessageBox.warning(dialog, 'Judul Kosong', 'Judul tidak boleh kosong.')
+                return
+            new_detail = detail_edit.toPlainText().strip()
+            new_dl = '-' if no_dl_cb.isChecked() else (picker_text(picker) or '-')
+            cmd = f"/edittodo {item['id']}|||{new_judul}|||{new_detail}|||{new_dl}"
+            dialog.accept()
+            self._send_todo_command(cmd, f"Edit ID {item['id']}")
+
+        save_btn.clicked.connect(on_save)
+        dialog.exec()
+
+    def _confirm_delete(self, item_id, judul):
+        reply = QMessageBox.question(
+            self, 'Hapus Item',
+            f'Yakin ingin menghapus item:\n\n"{judul}" (ID: {item_id})?',
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if reply == QMessageBox.Yes:
+            self._send_todo_command(f'/deltodo {item_id}', f'Hapus ID {item_id}')
+
+    # ---------------- form actions ----------------
 
     def add_todo_item(self):
         if self.is_busy:
             return
-        judul = self.judul_var.get().strip()
+        judul = self.judul_edit.text().strip()
         if not judul:
-            messagebox.showwarning('Judul Kosong', 'Silakan isi judul item to-do.', parent=self)
-            self.judul_entry.focus_set()
+            QMessageBox.warning(self, 'Judul Kosong', 'Silakan isi judul item to-do.')
+            self.judul_edit.setFocus()
             return
-        detail = self.input_detail_text.get('1.0', 'end').strip()
-        kategori = self.kategori_var.get()
-        prioritas = self.prioritas_var.get()
-        deadline = self.deadline_var.get().strip() or '-'
-        cmd = f"/addtodo {judul}|||{detail if detail else '-'}|||{kategori}|||{prioritas}|||{deadline}"
-        self._send_todo_command(cmd, f"Tambah: {judul}")
-        self.judul_var.set('')
-        self.input_detail_text.delete('1.0', 'end')
-        self.deadline_var.set('')
+        detail = self.detail_edit.toPlainText().strip() or '-'
+        kategori = self.kategori_cb.currentText()
+        prioritas = self.prioritas_cb.currentText()
+        deadline = '-' if self.no_deadline_cb.isChecked() else (picker_text(self.date_picker) or '-')
+        cmd = f'/addtodo {judul}|||{detail}|||{kategori}|||{prioritas}|||{deadline}'
+        self._send_todo_command(cmd, f'Tambah: {judul}')
+        self.judul_edit.clear()
+        self.detail_edit.clear()
+        self.no_deadline_cb.setChecked(False)
 
     def reset_form(self):
-        self.judul_var.set('')
-        self.input_detail_text.delete('1.0', 'end')
-        self.deadline_var.set('')
-        self.kategori_var.set('Kuliah')
-        self.prioritas_var.set('Sedang')
-        self.form_status_var.set('✨ Form di-reset.')
+        self.judul_edit.clear()
+        self.detail_edit.clear()
+        self.no_deadline_cb.setChecked(False)
+        self._set_date_offset(1)
+        self.kategori_cb.setCurrentText('Kuliah')
+        self.prioritas_cb.setCurrentText('Sedang')
+        self._set_form_status('Form di-reset.')
 
     def mark_all_done(self):
         pending = [i for i in self.todo_items if str(i['status']) != '1']
         if not pending:
-            messagebox.showinfo('Info', 'Semua item sudah selesai!', parent=self)
+            QMessageBox.information(self, 'Info', 'Semua item sudah selesai!')
             return
-        if messagebox.askyesno('Centang Semua', f'Tandai {len(pending)} item sebagai selesai?', parent=self):
+        reply = QMessageBox.question(
+            self, 'Centang Semua',
+            f'Tandai {len(pending)} item sebagai selesai?',
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if reply == QMessageBox.Yes:
             self._send_todo_command('/donealltodo', 'Centang semua item')
 
     def delete_completed(self):
         done = [i for i in self.todo_items if str(i['status']) == '1']
         if not done:
-            messagebox.showinfo('Info', 'Tidak ada item selesai untuk dihapus.', parent=self)
+            QMessageBox.information(self, 'Info', 'Tidak ada item selesai untuk dihapus.')
             return
-        if messagebox.askyesno('Hapus Selesai', f'Hapus {len(done)} item yang sudah selesai?', parent=self):
+        reply = QMessageBox.question(
+            self, 'Hapus Selesai',
+            f'Hapus {len(done)} item yang sudah selesai?',
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if reply == QMessageBox.Yes:
             self._send_todo_command('/deldonetodos', f'Hapus {len(done)} item selesai')
 
     def open_spreadsheet(self):
-        webbrowser.open(f"https://docs.google.com/spreadsheets/d/{STUDYLOG_SPREADSHEET_ID}/edit")
+        webbrowser.open(f'https://docs.google.com/spreadsheets/d/{STUDYLOG_SPREADSHEET_ID}/edit')
 
-    # ==========================================
-    # KIRIM PERINTAH KE APPS SCRIPT
-    # ==========================================
+    # ---------------- kirim perintah ----------------
 
     def _send_todo_command(self, cmd: str, summary: str):
         if self.is_busy:
             return
         self.is_busy = True
-        self.form_status_var.set(f'{summary}...')
+        self._set_form_status(f'{summary}...')
         threading.Thread(target=self._send_thread, args=(cmd, summary), daemon=True).start()
 
     def _send_thread(self, cmd_text: str, summary: str):
@@ -582,59 +632,57 @@ class ToDoListPanel(ttk.Frame):
             'message': {
                 'chat': {'id': TODO_CHAT_ID},
                 'text': cmd_text,
-                'message_id': int(datetime.datetime.now().timestamp())
+                'message_id': int(datetime.datetime.now().timestamp()),
             }
         }
         data = json.dumps(payload).encode('utf-8')
         req = urllib.request.Request(
             STUDYLOG_APPS_SCRIPT_URL,
             data=data,
-            headers={'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0'}
+            headers={'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0'},
         )
         try:
             ctx = ssl._create_unverified_context()
         except Exception:
             ctx = None
-
         success = False
         err_msg = ''
         reply = ''
         try:
             with urllib.request.urlopen(req, context=ctx, timeout=25) as resp:
                 if resp.status == 200:
+                    resp_str = resp.read().decode('utf-8', errors='ignore')
                     try:
-                        resp_str = resp.read().decode('utf-8', errors='ignore')
-                        try:
-                            res_json = json.loads(resp_str)
-                            if isinstance(res_json, dict):
-                                if res_json.get('status') == 'error':
-                                    success = False
-                                    err_msg = str(res_json.get('reply', 'Error dari Apps Script'))
-                                else:
-                                    success = True
-                                    reply = str(res_json.get('reply', ''))
-                            else:
-                                success = True
-                        except Exception:
-                            if resp_str.strip().startswith('Error') or resp_str.strip().startswith('❌'):
+                        res_json = json.loads(resp_str)
+                        if isinstance(res_json, dict):
+                            if res_json.get('status') == 'error':
                                 success = False
-                                err_msg = resp_str.strip()
+                                err_msg = str(res_json.get('reply', 'Error dari Apps Script'))
                             else:
                                 success = True
+                                reply = str(res_json.get('reply', ''))
+                        else:
+                            success = True
                     except Exception:
-                        success = True
+                        stripped = resp_str.strip()
+                        if stripped.startswith('Error') or stripped.startswith('❌'):
+                            success = False
+                            err_msg = stripped
+                        else:
+                            success = True
                 else:
-                    err_msg = f"HTTP {resp.status}"
+                    err_msg = f'HTTP {resp.status}'
         except Exception as e:
             err_msg = str(e)
-        self.after(0, self._on_send_done, success, err_msg, summary, reply)
+        ui_call(lambda: self._on_send_done(success, err_msg, summary, reply))
 
     def _on_send_done(self, success, err_msg, summary, reply):
         self.is_busy = False
         if success:
-            self.form_status_var.set(f'{summary} — berhasil.')
-            # Auto-refresh setelah operasi berhasil
-            self.after(600, self.refresh_from_sheet)
+            self._set_form_status(f'{summary} — berhasil.')
+            self.add_btn.setEnabled(True)
+            QTimer.singleShot(600, self.refresh_from_sheet)
         else:
-            self.form_status_var.set(f'Gagal: {err_msg[:60]}')
-            messagebox.showerror('Gagal', f'Terjadi kesalahan:\n{err_msg}', parent=self)
+            self._set_form_status(f'Gagal: {err_msg[:60]}')
+            self.add_btn.setEnabled(True)
+            QMessageBox.critical(self, 'Gagal', f'Terjadi kesalahan:\n{err_msg}')

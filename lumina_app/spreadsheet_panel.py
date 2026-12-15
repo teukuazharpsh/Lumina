@@ -1,249 +1,184 @@
-"""Tab untuk menampilkan isi Google Spreadsheet (export CSV publik) sebagai tabel."""
+"""Halaman Spreadsheet (PySide6): tampilkan Google Spreadsheet (export CSV publik)."""
 
 import io
 import csv
+import ssl
 import datetime
 import threading
 import urllib.request
-import tkinter as tk
-from tkinter import ttk
+
+from PySide6.QtCore import Qt, QTimer, QEvent
+from PySide6.QtGui import QFont, QFontMetrics
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QTableWidgetItem, QAbstractItemView,
+    QApplication,
+)
+from qfluentwidgets import (
+    PushButton, PrimaryPushButton, LineEdit, BodyLabel, CaptionLabel, TableWidget,
+)
 
 from .utils import to_csv_export_url
+from .qt_utils import ui_call
 
 
-class SpreadsheetPanel(ttk.Frame):
-    """
-    Tab untuk menampilkan isi Google Spreadsheet (hasil export CSV publik)
-    sebagai tabel di dalam aplikasi. Link ditempel langsung dari kolom input
-    di tab ini (tidak perlu edit kode). Butuh koneksi internet, dan
-    spreadsheet harus di-share "Anyone with the link can view".
-    """
-    POLL_MS = 15000  # auto-refresh tiap 15 detik (data spreadsheet jarang berubah tiap detik)
+class SpreadsheetPanel(QWidget):
+    """Tab untuk menampilkan isi Google Spreadsheet (export CSV publik) sebagai tabel."""
 
-    def __init__(self, master, app_root: tk.Tk, initial_url: str = ''):
-        super().__init__(master)
-        self.app_root = app_root
+    POLL_MS = 15000
+
+    def __init__(self, parent, app, initial_url: str = ''):
+        super().__init__(parent)
+        self.app = app
         self.sheet_url = None
-        self.poll_job = None
-        self._last_header = None   # track header supaya tidak reset kolom saat auto-refresh
+        self._last_header = None
         self._is_fetching = False
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.POLL_MS)
+        self._timer.timeout.connect(self.refresh)
+
         self._build_ui()
-        try:
-            self.app_root.theme.register(self._apply_theme)
-        except Exception:
-            pass
         if initial_url:
-            self.url_var.set(initial_url)
+            self.url_edit.setText(initial_url)
             self.load_url()
 
-    def _apply_theme(self, t):
-        style = ttk.Style()
-        style.configure(
-            'Sheet.Treeview',
-            font=('Segoe UI', 10),
-            rowheight=32,
-            background=t['surface'],
-            fieldbackground=t['surface'],
-            foreground=t['text'],
-        )
-        style.configure(
-            'Sheet.Treeview.Heading',
-            font=('Segoe UI', 9, 'bold'),
-            padding=(6, 6),
-            background=t['surface_alt'],
-            foreground=t['text_secondary'],
-        )
-        style.map(
-            'Sheet.Treeview',
-            background=[('selected', t['accent_soft'])],
-            foreground=[('selected', t['text'])],
-        )
-        try:
-            self.table.tag_configure('odd', background=t['zebra_odd'])
-            self.table.tag_configure('even', background=t['zebra_even'])
-        except Exception:
-            pass
-
     def _build_ui(self):
-        top = ttk.Frame(self)
-        top.pack(fill='x', padx=10, pady=(10, 6))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 10)
+        layout.setSpacing(8)
 
-        ttk.Label(top, text='Link Spreadsheet', style='Muted.TLabel').pack(side='left', padx=(0, 8))
-        self.url_var = tk.StringVar()
-        self.url_entry = ttk.Entry(top, textvariable=self.url_var)
-        self.url_entry.pack(side='left', fill='x', expand=True, padx=(0, 8))
-        self.url_entry.bind('<Return>', lambda e: self.load_url())
-        # Paste dari clipboard langsung otomatis kalau kolomnya masih kosong saat difokus
-        self.url_entry.bind('<FocusIn>', self._autofill_from_clipboard)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        top.addWidget(BodyLabel('Link Spreadsheet', self))
+        self.url_edit = LineEdit(self)
+        self.url_edit.setPlaceholderText('Tempel link Google Spreadsheet di sini...')
+        self.url_edit.returnPressed.connect(self.load_url)
+        self.url_edit.installEventFilter(self)
+        top.addWidget(self.url_edit, 1)
 
-        self.load_btn = ttk.Button(top, text='Buka', style='Primary.TButton', command=self.load_url)
-        self.load_btn.pack(side='left', padx=(0, 6))
+        self.load_btn = PrimaryPushButton('Buka', self)
+        self.load_btn.clicked.connect(self.load_url)
+        top.addWidget(self.load_btn)
 
-        self.refresh_btn = ttk.Button(top, text='Refresh', style='Secondary.TButton', command=self.refresh, state='disabled')
-        self.refresh_btn.pack(side='left')
+        self.refresh_btn = PushButton('Refresh', self)
+        self.refresh_btn.setEnabled(False)
+        self.refresh_btn.clicked.connect(self.refresh)
+        top.addWidget(self.refresh_btn)
+        layout.addLayout(top)
 
-        table_frame = ttk.Frame(self)
-        table_frame.pack(fill='both', expand=True, padx=10, pady=(0, 6))
+        self.table = TableWidget(self)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        layout.addWidget(self.table, 1)
 
-        self.table = ttk.Treeview(table_frame, show='headings',
-                                  style='Sheet.Treeview')
-        self.table.pack(side='left', fill='both', expand=True)
+        self.status = CaptionLabel('Tempel link Google Spreadsheet di atas, lalu klik "Buka".', self)
+        layout.addWidget(self.status)
 
-        vsb = ttk.Scrollbar(table_frame, orient='vertical', command=self.table.yview)
-        vsb.pack(side='right', fill='y')
-        hsb = ttk.Scrollbar(self, orient='horizontal', command=self.table.xview)
-        hsb.pack(fill='x', padx=10)
-        self.table.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+    def eventFilter(self, obj, event):
+        if obj is self.url_edit and event.type() == QEvent.FocusIn:
+            if not self.url_edit.text().strip():
+                try:
+                    clip = QApplication.clipboard().text().strip()
+                    if clip.startswith('http') and 'docs.google.com/spreadsheets' in clip:
+                        self.url_edit.setText(clip)
+                except Exception:
+                    pass
+        return super().eventFilter(obj, event)
 
-        self.status = ttk.Label(self, text='Tempel link Google Spreadsheet di atas, lalu klik "Buka".',
-                                 style='StatusMuted.TLabel')
-        self.status.pack(fill='x', padx=10, pady=(6, 8))
-
-    def _set_status(self, text, kind='muted'):
-        style = {
-            'muted': 'StatusMuted.TLabel',
-            'info': 'StatusInfo.TLabel',
-            'error': 'StatusError.TLabel',
-        }.get(kind, 'StatusMuted.TLabel')
-        self.status.configure(text=text, style=style)
-
-    def _autofill_from_clipboard(self, event):
-        if self.url_var.get().strip():
-            return  # sudah ada isi, jangan timpa
-        try:
-            clip = self.app_root.clipboard_get().strip()
-        except tk.TclError:
-            return
-        if clip.startswith('http') and 'docs.google.com/spreadsheets' in clip:
-            self.url_var.set(clip)
+    # ---------------- logic ----------------
 
     def load_url(self):
-        raw_url = self.url_var.get().strip()
+        raw_url = self.url_edit.text().strip()
         if not raw_url:
-            self._set_status('Kolom link masih kosong.', 'error')
+            self.status.setText('Kolom link masih kosong.')
             return
         try:
-            to_csv_export_url(raw_url)  # validasi dulu sebelum disimpan
+            to_csv_export_url(raw_url)
         except ValueError as e:
-            self._set_status(str(e), 'error')
+            self.status.setText(str(e))
             return
         self.sheet_url = raw_url
-        self.refresh_btn.configure(state='normal')
+        self.refresh_btn.setEnabled(True)
         self.refresh()
-        self._schedule_poll()
-
-    def _schedule_poll(self):
-        if self.poll_job:
-            self.after_cancel(self.poll_job)
-        self.poll_job = self.after(self.POLL_MS, self._poll)
-
-    def _poll(self):
-        if self.sheet_url:
-            self.refresh()
-        self._schedule_poll()
+        self._timer.start()
 
     def refresh(self):
         if not self.sheet_url or self._is_fetching:
             return
         self._is_fetching = True
+        self.status.setText('Memuat spreadsheet...')
         sheet_url = self.sheet_url
-        self._set_status('Memuat spreadsheet...', 'info')
 
         def worker():
             try:
                 csv_url = to_csv_export_url(sheet_url)
-                with urllib.request.urlopen(csv_url, timeout=10) as resp:
-                    raw = resp.read().decode('utf-8-sig')
-            except Exception as e:
                 try:
-                    self.after(0, self._on_fetch_error, str(e))
+                    ctx = ssl._create_unverified_context()
                 except Exception:
-                    pass
+                    ctx = None
+                with urllib.request.urlopen(csv_url, timeout=10, context=ctx) as resp:
+                    raw = resp.read().decode('utf-8-sig')
+                rows = list(csv.reader(io.StringIO(raw)))
+            except Exception as e:
+                ui_call(lambda msg=str(e): self._on_fetch_error(msg))
                 return
-            rows = list(csv.reader(io.StringIO(raw)))
-            try:
-                self.after(0, self._on_rows_loaded, rows)
-            except Exception:
-                pass
+            ui_call(lambda: self._on_rows_loaded(rows))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_fetch_error(self, msg):
         self._is_fetching = False
-        self._set_status(f'Gagal mengambil data: {msg}', 'error')
+        self.status.setText(f'Gagal mengambil data: {msg}')
 
     def _on_rows_loaded(self, rows):
         self._is_fetching = False
         if not rows:
-            self._set_status('Spreadsheet kosong.', 'muted')
+            self.status.setText('Spreadsheet kosong.')
             return
-
         header, *data_rows = rows
+        ncols = len(header)
 
-        # Cek apakah header berubah — kalau sama, cukup update data saja
-        # tanpa mengatur ulang lebar kolom (supaya resize manual user tetap terjaga)
-        header_changed = (header != self._last_header)
-
-        if header_changed:
+        if header != self._last_header:
             self._last_header = header
+            self.table.clear()
+            self.table.setColumnCount(ncols + 1)
+            self.table.setHorizontalHeaderLabels(['#'] + [
+                h or f'Kolom {i + 1}' for i, h in enumerate(header)
+            ])
 
-            # Tambahkan kolom nomor baris (seperti Google Sheets)
-            all_cols = ['#'] + list(range(len(header)))
+            cell_font = QFont(self.table.font())
+            head_font = QFont(self.table.font())
+            head_font.setBold(True)
+            cell_metrics = QFontMetrics(cell_font)
+            head_metrics = QFontMetrics(head_font)
+            min_w, max_w = 60, 600
 
-            self.table.delete(*self.table.get_children())
-            self.table['columns'] = all_cols
-
-            # --- Hitung lebar optimal tiap kolom menggunakan font.measure() ---
-            import tkinter.font as tkfont
-            cell_font = tkfont.Font(family='Segoe UI', size=10)
-            head_font = tkfont.Font(family='Segoe UI', size=10, weight='bold')
-            MIN_COL_W = 60     # lebar minimum kolom
-            MAX_COL_W = 600    # lebar maksimum kolom
-            PADDING = 30       # padding kiri-kanan + ruang ekstra
-
-            # Kolom nomor baris
-            row_num_width = max(MIN_COL_W,
-                                cell_font.measure(str(len(data_rows))) + PADDING)
-            self.table.heading('#', text='#')
-            self.table.column('#', width=row_num_width, minwidth=40, anchor='center',
-                              stretch=False)
-
-            # Hitung lebar optimal untuk tiap kolom data
-            for i, col_name in enumerate(header):
-                heading_text = col_name or f'Kolom {i + 1}'
-                # Mulai dari lebar header (bold)
-                max_width_px = head_font.measure(heading_text)
-                # Cek isi data (sampel maks 300 baris pertama agar tidak lambat)
+            row_num_w = max(min_w, cell_metrics.horizontalAdvance(str(len(data_rows))) + 30)
+            self.table.setColumnWidth(0, row_num_w)
+            for i, col_name in enumerate(header, start=1):
+                heading = col_name or f'Kolom {i}'
+                max_px = head_metrics.horizontalAdvance(heading)
                 for row in data_rows[:300]:
-                    cell_val = str(row[i]) if i < len(row) else ''
-                    if cell_val:
-                        w = cell_font.measure(cell_val)
-                        if w > max_width_px:
-                            max_width_px = w
-                # Terapkan lebar dengan padding, dibatasi min/max
-                width = min(MAX_COL_W, max(MIN_COL_W, max_width_px + PADDING))
-                self.table.heading(i, text=heading_text)
-                self.table.column(i, width=width, minwidth=MIN_COL_W, anchor='w',
-                                  stretch=False)
-        else:
-            # Header sama — hanya hapus data lama, kolom tetap
-            self.table.delete(*self.table.get_children())
+                    val = str(row[i - 1]) if i - 1 < len(row) else ''
+                    if val:
+                        w = cell_metrics.horizontalAdvance(val)
+                        if w > max_px:
+                            max_px = w
+                width = min(max_w, max(min_w, max_px + 30))
+                self.table.setColumnWidth(i, width)
 
-        # Isi data dengan nomor baris dan alternating row colors
-        t = self.app_root.theme.tokens()
-        for row_idx, row in enumerate(data_rows, start=1):
-            row = row + [''] * (len(header) - len(row))
-            values = [row_idx] + row
-            tag = 'even' if row_idx % 2 == 0 else 'odd'
-            self.table.insert('', 'end', values=values, tags=(tag,))
-
-        # Alternating row colors sesuai tema aktif
-        self.table.tag_configure('odd', background=t['zebra_odd'])
-        self.table.tag_configure('even', background=t['zebra_even'])
+        self.table.setRowCount(len(data_rows))
+        for r, row in enumerate(data_rows):
+            padded = row + [''] * (ncols - len(row))
+            num_item = QTableWidgetItem(str(r + 1))
+            num_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(r, 0, num_item)
+            for c in range(ncols):
+                self.table.setItem(r, c + 1, QTableWidgetItem(str(padded[c])))
 
         now = datetime.datetime.now().strftime('%H:%M:%S')
-        self._set_status(
-            f'{len(data_rows)} baris × {len(header)} kolom · '
-            f'auto-sync setiap {self.POLL_MS // 1000} dtk · terakhir {now}',
-            'muted',
-        )
+        self.status.setText(
+            f'{len(data_rows)} baris × {ncols} kolom · '
+            f'auto-sync setiap {self.POLL_MS // 1000} dtk · terakhir {now}')

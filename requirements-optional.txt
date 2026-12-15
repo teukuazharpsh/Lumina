@@ -1,5 +1,4 @@
 # Lumina — dependensi OPSIONAL
-# Aplikasi inti (Tkinter) TIDAK membutuhkan paket pihak ketiga.
 # Install hanya yang fitur-nya kamu pakai:
 #
 #   pip install -r requirements-optional.txt
@@ -7,16 +6,10 @@
 # Catatan: untuk build Lite (Lumina.spec default), jangan install paket-paket
 # ini di venv build supaya exe tetap kecil.
 
-# Preview gambar (jpg/jpeg/bmp/tiff/webp/ico) & paste gambar clipboard di tab Upload
-Pillow
-
 # Preview halaman PDF di panel Preview
 PyMuPDF
 
-# Upload ke Google Drive (tab "Upload ke Drive")
+# Upload ke Google Drive (tab "Upload Drive")
 google-api-python-client
 google-auth-httplib2
 google-auth-oauthlib
-
-# Preview berita mode HTML (tanpa ini panel Berita memakai teks biasa)
-tkinterweb
