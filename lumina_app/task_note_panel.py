@@ -33,6 +33,7 @@ from .constants import (
     STUDYLOG_SPREADSHEET_ID,
     STUDYLOG_APPS_SCRIPT_URL,
     STUDYLOG_CHAT_ID,
+    STUDYLOG_SHEET_GID_TUGAS,
 )
 from .calendar_dialog import create_date_picker, picker_text, set_picker_date
 from .qt_utils import ui_call
@@ -310,8 +311,9 @@ class TaskNotePanel(QWidget):
         threading.Thread(target=self._fetch_tugas_thread, daemon=True).start()
 
     def _fetch_tugas_thread(self):
+        # Pakai endpoint export + gid agar data selalu fresh (gviz/tq bisa cache lama)
         url = (f"https://docs.google.com/spreadsheets/d/{STUDYLOG_SPREADSHEET_ID}"
-               f"/gviz/tq?tqx=out:csv&sheet=Tugas")
+               f"/export?format=csv&gid={STUDYLOG_SHEET_GID_TUGAS}")
         items = []
         err = ''
         try:

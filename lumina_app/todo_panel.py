@@ -24,6 +24,7 @@ from qfluentwidgets import (
 from .constants import (
     STUDYLOG_SPREADSHEET_ID,
     STUDYLOG_APPS_SCRIPT_URL,
+    STUDYLOG_SHEET_GID_TODO,
     TODO_CHAT_ID,
 )
 from .calendar_dialog import create_date_picker, picker_text, set_picker_date
@@ -277,8 +278,10 @@ class ToDoListPanel(QWidget):
         threading.Thread(target=self._fetch_csv_thread, daemon=True).start()
 
     def _fetch_csv_thread(self):
+        # Pakai endpoint export + gid (data selalu fresh; gviz/tq bisa menyajikan cache lama
+        # sehingga kolom Deadline dari item yang baru ditambahkan terlihat kosong)
         url = (f"https://docs.google.com/spreadsheets/d/{STUDYLOG_SPREADSHEET_ID}"
-               f"/gviz/tq?tqx=out:csv&sheet=ToDoList")
+               f"/export?format=csv&gid={STUDYLOG_SHEET_GID_TODO}")
         items = []
         err = ''
         try:

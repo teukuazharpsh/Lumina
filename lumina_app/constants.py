@@ -84,6 +84,11 @@ STUDYLOG_SPREADSHEET_ID = '1xRI3Io00Igfkbii8mt4u1j8kNAyeiLN5auSnxMxGQ_g'
 STUDYLOG_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzuV7-RtO3jwF0uSpMKzmN_XMHX9YLeINWZ8v30AxQg4IQEHeMntE_HrNvIfvrudurp/exec'
 STUDYLOG_CHAT_ID = 1150804862
 
+# GID tab pada Spreadsheet StudyLog — dipakai untuk export CSV (data selalu fresh,
+# tidak terkena cache seperti endpoint gviz/tq)
+STUDYLOG_SHEET_GID_TODO = '2030359864'    # sheet: ToDoList
+STUDYLOG_SHEET_GID_TUGAS = '543726230'    # sheet: Tugas
+
 # ============================================================
 # To-Do List Telegram Bot (TERPISAH dari StudyLog bot)
 # ============================================================
