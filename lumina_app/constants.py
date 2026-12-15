@@ -35,25 +35,10 @@ APP_HINTS = {
 }
 
 # ============================================================
-# Preview / Syntax Highlighting — One Dark Theme
+# Preview / batas ukuran preview
 # ============================================================
 
-PREVIEW_THEME = {
-    'bg': '#282c34',
-    'fg': '#abb2bf',
-    'lineno_bg': '#21252b',
-    'lineno_fg': '#4b5263',
-    'select_bg': '#3e4451',
-    'keyword': '#c678dd',
-    'builtin': '#e5c07b',
-    'string': '#98c379',
-    'comment': '#5c6370',
-    'number': '#d19a66',
-    'function': '#61afef',
-    'decorator': '#c678dd',
-    'tag': '#e06c75',
-    'attribute': '#d19a66',
-}
+# Catatan: palet syntax highlighting (One Dark / One Light) sekarang ada di theme.py
 
 MAX_PREVIEW_BYTES = 512_000  # 500 KB
 
@@ -115,27 +100,27 @@ TODO_CHAT_ID = 1150804862
 
 DEFAULT_NEWS_FEEDS = [
     {
-        'title': '🔥 Terpopuler (Antara)',
+        'title': 'Terpopuler (Antara)',
         'url': 'https://www.antaranews.com/rss/top-news.xml',
     },
     {
-        'title': '🇮🇩 Nasional (CNN)',
+        'title': 'Nasional (CNN)',
         'url': 'https://www.cnnindonesia.com/nasional/rss',
     },
     {
-        'title': '💡 Teknologi (CNBC)',
+        'title': 'Teknologi (CNBC)',
         'url': 'https://www.cnbcindonesia.com/tech/rss',
     },
     {
-        'title': '💼 Bisnis & Ekonomi',
+        'title': 'Bisnis & Ekonomi',
         'url': 'https://www.antaranews.com/rss/ekonomi.xml',
     },
     {
-        'title': '🌍 Internasional',
+        'title': 'Internasional',
         'url': 'https://www.antaranews.com/rss/dunia.xml',
     },
     {
-        'title': '🌐 Google News',
+        'title': 'Google News',
         'url': 'https://news.google.com/rss?hl=id&gl=ID&ceid=ID:id',
     },
 ]

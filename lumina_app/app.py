@@ -5,6 +5,7 @@ from tkinter import ttk
 
 from .constants import SPREADSHEET_URL
 from .utils import get_app_base_dirs
+from .theme import ThemeManager, style_menu
 from .preview_panel import PreviewPanel
 from .folder_panel import FolderPanel
 from .spreadsheet_panel import SpreadsheetPanel
@@ -19,6 +20,7 @@ class App(tk.Tk):
         super().__init__()
         self.title('Lumina')
         self.geometry('1280x720')
+        self.minsize(1024, 640)
 
         self._app_icon = None
         self._lazy_tabs = {}      # holder_widget -> (key, text, builder)
@@ -27,18 +29,23 @@ class App(tk.Tk):
         self._pending_keys = set()
         self._materializing = False
 
+        # Tema harus aktif sebelum widget dibuat agar style ttk sudah benar
+        self.theme = ThemeManager()
+        self.theme.start(self)
+
         self._load_icon()
         self._build_layout()
+        self.theme.register(self._apply_theme)
 
         # Tab Folder pertama langsung dibuat (tab yang aktif saat aplikasi dibuka)
         self.add_panel()
 
         # Tab lain dibuat lazy saat pertama kali dipilih
-        self._add_lazy_tab('task', '📝 Tugas & Catat', self._build_task_note_panel)
-        self._add_lazy_tab('todo', '✅ To Do List', self._build_todo_panel)
-        self._add_lazy_tab('spreadsheet', '📊 Spreadsheet', self._build_spreadsheet_panel)
-        self._add_lazy_tab('drive', '📤 Upload ke Drive', self._build_drive_panel)
-        self._add_lazy_tab('news', '📰 Berita', self._build_news_panel)
+        self._add_lazy_tab('task', 'Tugas & Catat', self._build_task_note_panel)
+        self._add_lazy_tab('todo', 'To Do List', self._build_todo_panel)
+        self._add_lazy_tab('spreadsheet', 'Spreadsheet', self._build_spreadsheet_panel)
+        self._add_lazy_tab('drive', 'Upload ke Drive', self._build_drive_panel)
+        self._add_lazy_tab('news', 'Berita', self._build_news_panel)
 
         self.notebook.bind('<<NotebookTabChanged>>', self._on_tab_changed)
 
@@ -61,20 +68,61 @@ class App(tk.Tk):
                         pass
 
     def _build_layout(self):
-        top = ttk.Frame(self)
-        top.pack(fill='x', padx=8, pady=8)
-        ttk.Label(top, text='Klik 2x file untuk membuka dengan software aslinya · klik kanan untuk salin path / upload ke Drive · '
-                             '"📋 Salin Tree" untuk salin seluruh struktur folder',
-                  foreground='#888').pack(side='left')
-        ttk.Button(top, text='+ Tambah Folder', command=self.add_panel).pack(side='right')
+        # ---- Header bar ----
+        header = ttk.Frame(self, style='Header.TFrame')
+        header.pack(fill='x')
 
+        header_inner = ttk.Frame(header, style='Header.TFrame')
+        header_inner.pack(fill='x', padx=16, pady=(10, 8))
+
+        ttk.Label(header_inner, text='Lumina', style='Brand.TLabel').pack(side='left')
+
+        # Tombol menu tema (Terang / Gelap / Ikuti Sistem)
+        self._theme_mode_var = tk.StringVar(value=self.theme.mode)
+        self.theme_var = tk.StringVar(value='Tema: ' + self.theme.mode_label())
+        self.theme_btn = ttk.Menubutton(header_inner, textvariable=self.theme_var, style='TMenubutton')
+        self.theme_btn.pack(side='right', padx=(8, 0))
+        self.theme_menu = tk.Menu(self.theme_btn, tearoff=0)
+        for key, label in (('light', 'Terang'), ('dark', 'Gelap'), ('system', 'Ikuti Sistem')):
+            self.theme_menu.add_radiobutton(
+                label=label, variable=self._theme_mode_var, value=key,
+                command=lambda k=key: self.theme.set_mode(k))
+        self.theme_btn.configure(menu=self.theme_menu)
+
+        ttk.Button(header_inner, text='+ Tambah Folder', style='Primary.TButton',
+                   command=self.add_panel).pack(side='right')
+
+        ttk.Separator(self, orient='horizontal').pack(fill='x')
+
+        # ---- Konten tab ----
         self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill='both', expand=True, padx=8, pady=(0, 4))
+        self.notebook.pack(fill='both', expand=True, padx=12, pady=(10, 6))
 
-        # Footer Aplikasi
-        footer = ttk.Frame(self)
-        footer.pack(fill='x', padx=10, pady=(0, 4))
-        ttk.Label(footer, text='© Azhar X Antigravity 2026', font=('Segoe UI', 8), foreground='#888888').pack(side='right')
+        # ---- Footer ----
+        ttk.Separator(self, orient='horizontal').pack(fill='x')
+        footer = ttk.Frame(self, style='Header.TFrame')
+        footer.pack(fill='x')
+        footer_inner = ttk.Frame(footer, style='Header.TFrame')
+        footer_inner.pack(fill='x', padx=16, pady=5)
+        ttk.Label(
+            footer_inner,
+            text='Klik 2x file untuk membuka dengan aplikasi default · klik kanan untuk menu lainnya',
+            style='HeaderMuted.TLabel',
+        ).pack(side='left')
+        ttk.Label(footer_inner, text='© Azhar X Antigravity 2026',
+                  style='Footer.TLabel').pack(side='right')
+
+    def _apply_theme(self, t):
+        try:
+            style_menu(self.theme_menu, t)
+        except Exception:
+            pass
+        try:
+            if hasattr(self, 'theme_var'):
+                self.theme_var.set('Tema: ' + self.theme.mode_label())
+                self._theme_mode_var.set(self.theme.mode)
+        except Exception:
+            pass
 
     # ---------------- folder tabs ----------------
 
@@ -92,8 +140,7 @@ class App(tk.Tk):
 
     def _add_lazy_tab(self, key, text, builder):
         holder = ttk.Frame(self.notebook)
-        ttk.Label(holder, text=f'⏳ Memuat {text} ...', foreground='#888',
-                  font=('Segoe UI', 10)).pack(expand=True)
+        ttk.Label(holder, text=f'Memuat {text} ...', style='Muted.TLabel').pack(expand=True)
         self.notebook.add(holder, text=text)
         self._lazy_tabs[holder] = (key, text, builder)
         self._holders[key] = holder

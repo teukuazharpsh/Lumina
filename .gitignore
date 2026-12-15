@@ -18,6 +18,7 @@ client_secret*.json
 
 # Data lokal aplikasi
 news_feeds.json
+settings.json
 
 # OS / editor
 Thumbs.db

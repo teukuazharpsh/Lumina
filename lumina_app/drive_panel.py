@@ -39,61 +39,77 @@ class DriveUploadPanel(ttk.Frame):
         self._pil_image = None         # PIL Image jika di-paste dari clipboard
         self._photo_ref = None         # tk.PhotoImage untuk preview gambar
         self._credentials_dir = Path(os.path.dirname(os.path.abspath(__file__)))
+        self._tokens = self.app_root.theme.tokens()
         self._build_ui()
+        try:
+            self.app_root.theme.register(self._apply_theme)
+        except Exception:
+            pass
         # Bind Ctrl+V ke panel ini
         self.bind_all_paste = False
 
+    def _apply_theme(self, t):
+        self._tokens = t
+        try:
+            self.preview_label.configure(bg=t['surface_alt'], fg=t['text_secondary'])
+            self.preview_frame.configure(bg=t['bg'], fg=t['text_secondary'])
+        except Exception:
+            pass
+
+    def _set_status(self, text, kind='muted'):
+        style = {
+            'muted': 'StatusMuted.TLabel',
+            'info': 'StatusInfo.TLabel',
+            'success': 'StatusSuccess.TLabel',
+            'error': 'StatusError.TLabel',
+        }.get(kind, 'StatusMuted.TLabel')
+        self.status.configure(text=text, style=style)
+
     def _build_ui(self):
+        t = self._tokens
         # ---- Row 1: Input link folder ----
         top = ttk.Frame(self)
         top.pack(fill='x', padx=10, pady=(10, 4))
 
-        ttk.Label(top, text='🔗 Link Folder Drive:',
-                  font=('Segoe UI', 10)).pack(side='left')
+        ttk.Label(top, text='Link Folder Drive', style='Muted.TLabel').pack(side='left', padx=(0, 8))
         self.url_var = tk.StringVar()
-        self.url_entry = ttk.Entry(top, textvariable=self.url_var,
-                                   font=('Segoe UI', 10))
-        self.url_entry.pack(side='left', fill='x', expand=True, padx=6)
+        self.url_entry = ttk.Entry(top, textvariable=self.url_var)
+        self.url_entry.pack(side='left', fill='x', expand=True, padx=(0, 8))
         self.url_entry.bind('<FocusIn>', self._autofill_from_clipboard)
 
         self.open_folder_btn = ttk.Button(
-            top, text='📂 Buka Folder', command=self._open_folder_in_browser)
-        self.open_folder_btn.pack(side='left', padx=(0, 4))
+            top, text='Buka Folder', style='Secondary.TButton',
+            command=self._open_folder_in_browser)
+        self.open_folder_btn.pack(side='left')
 
         # ---- Row 2: Preview area ----
-        preview_frame = tk.LabelFrame(
-            self, text=' Preview File / Gambar ',
-            bg='#f5f5f5', fg='#555',
-            font=('Segoe UI', 10), padx=10, pady=10)
-        preview_frame.pack(fill='both', expand=True, padx=10, pady=6)
+        self.preview_frame = ttk.LabelFrame(self, text='Preview File / Gambar')
+        self.preview_frame.pack(fill='both', expand=True, padx=10, pady=6)
 
         self.preview_label = tk.Label(
-            preview_frame, bg='#e8e8e8',
-            text='📋 Paste gambar dari clipboard\n'
-                 'ATAU\n'
-                 '📤 Kirim file apa saja dari tab Folder / pilih via tombol "Pilih File..."\n\n'
-                 '(Mendukung semua format: Gambar, PDF, Word, Excel, PPT, Kode, Zip, Teks, dll.)',
-            fg='#666', font=('Segoe UI', 11),
+            self.preview_frame, bg=t['surface_alt'],
+            text='Paste gambar dari clipboard\n'
+                 'atau\n'
+                 'kirim file dari tab Folder / pilih lewat tombol "Pilih File..."\n\n'
+                 '(Mendukung semua format: gambar, PDF, Word, Excel, PPT, kode, zip, teks, dll.)',
+            fg=t['text_secondary'], font=('Segoe UI', 11),
             justify='center', wraplength=450,
-            relief='groove', bd=2)
-        self.preview_label.pack(fill='both', expand=True)
+            relief='flat', bd=0)
+        self.preview_label.pack(fill='both', expand=True, padx=6, pady=6)
 
         # ---- Row 3: Nama file & ekstensi ----
         name_row = ttk.Frame(self)
         name_row.pack(fill='x', padx=10, pady=(4, 2))
 
-        ttk.Label(name_row, text='📝 Nama file:',
-                  font=('Segoe UI', 10)).pack(side='left')
+        ttk.Label(name_row, text='Nama file', style='Muted.TLabel').pack(side='left', padx=(0, 8))
         self.filename_var = tk.StringVar()
         self.ext_var = tk.StringVar(value='.png')
         self._auto_filename()  # generate nama default
 
-        self.filename_entry = ttk.Entry(name_row, textvariable=self.filename_var,
-                                         font=('Segoe UI', 10), width=35)
-        self.filename_entry.pack(side='left', padx=(6, 2))
+        self.filename_entry = ttk.Entry(name_row, textvariable=self.filename_var, width=35)
+        self.filename_entry.pack(side='left', padx=(0, 6))
 
-        self.ext_label = ttk.Label(name_row, textvariable=self.ext_var, foreground='#555',
-                                   font=('Segoe UI', 10, 'bold'))
+        self.ext_label = ttk.Label(name_row, textvariable=self.ext_var, style='Section.TLabel')
         self.ext_label.pack(side='left', padx=(0, 6))
 
         # ---- Row 4: Tombol aksi ----
@@ -101,27 +117,29 @@ class DriveUploadPanel(ttk.Frame):
         btn_row.pack(fill='x', padx=10, pady=6)
 
         self.paste_btn = ttk.Button(
-            btn_row, text='📋 Paste dari Clipboard', command=self._paste_image)
+            btn_row, text='Paste dari Clipboard', style='Secondary.TButton',
+            command=self._paste_image)
         self.paste_btn.pack(side='left', padx=(0, 8))
 
         self.pick_file_btn = ttk.Button(
-            btn_row, text='📁 Pilih File...', command=self._pick_file)
+            btn_row, text='Pilih File...', style='Secondary.TButton',
+            command=self._pick_file)
         self.pick_file_btn.pack(side='left', padx=(0, 8))
 
         self.upload_btn = ttk.Button(
-            btn_row, text='📤 Kirim ke Drive', command=self._start_upload,
-            state='disabled')
+            btn_row, text='Kirim ke Drive', style='Primary.TButton',
+            command=self._start_upload, state='disabled')
         self.upload_btn.pack(side='left', padx=(0, 8))
 
         self.clear_btn = ttk.Button(
-            btn_row, text='🗑️ Hapus / Batal', command=self._clear_preview,
-            state='disabled')
+            btn_row, text='Hapus / Batal', style='Danger.TButton',
+            command=self._clear_preview, state='disabled')
         self.clear_btn.pack(side='left')
 
         # ---- Row 5: Status bar ----
         self.status = ttk.Label(
             self, text='Siap. Pilih file atau paste gambar dari clipboard lalu kirim ke Google Drive.',
-            foreground='#888', font=('Segoe UI', 10))
+            style='StatusMuted.TLabel')
         self.status.pack(fill='x', padx=10, pady=(2, 10))
 
         # Bind Ctrl+V ke window saat tab ini aktif
@@ -180,9 +198,7 @@ class DriveUploadPanel(ttk.Frame):
         """Memuat file (gambar atau tipe file apa saja) dari path file langsung dan menampilkan preview."""
         p = Path(path)
         if not p.exists() or not p.is_file():
-            self.status.configure(
-                text=f'⚠️ File tidak ditemukan: {path}',
-                foreground='#c0392b')
+            self._set_status(f'File tidak ditemukan: {path}', 'error')
             return
 
         self._source_file_path = str(p.resolve())
@@ -212,13 +228,11 @@ class DriveUploadPanel(ttk.Frame):
                 img.thumbnail((500, 400), Image.LANCZOS)
                 photo = ImageTk.PhotoImage(img)
                 self._photo_ref = photo
-                self.preview_label.configure(
-                    image=photo, text='',
-                    bg='#e8e8e8', relief='groove')
+                self.preview_label.configure(image=photo, text='')
                 previewed_as_image = True
-                self.status.configure(
-                    text=f'✅ Gambar siap: {name} ({ow}×{oh} px, {size_str}). Klik "📤 Kirim ke Drive" untuk upload.',
-                    foreground='#2e7d32')
+                self._set_status(
+                    f'Gambar siap: {name} ({ow}×{oh} px, {size_str}). Klik "Kirim ke Drive" untuk upload.',
+                    'success')
             except Exception:
                 previewed_as_image = False
 
@@ -229,15 +243,15 @@ class DriveUploadPanel(ttk.Frame):
             self.preview_label.configure(
                 image='',
                 text=f'{icon}\n\n'
-                     f'📄 File Siap Diunggah:\n'
+                     f'File Siap Diunggah:\n'
                      f'"{name}"\n\n'
-                     f'📊 Ukuran: {size_str}\n'
-                     f'📂 Ekstensi: {ext.upper() if ext else "Tanpa Ekstensi"}\n\n'
-                     f'📍 Lokasi: {p}',
-                bg='#e8e8e8', relief='groove', font=('Segoe UI', 11), fg='#333')
-            self.status.configure(
-                text=f'✅ File siap: {name} ({size_str}). Klik "📤 Kirim ke Drive" untuk upload.',
-                foreground='#2e7d32')
+                     f'Ukuran: {size_str}\n'
+                     f'Ekstensi: {ext.upper() if ext else "Tanpa Ekstensi"}\n\n'
+                     f'Lokasi: {p}',
+                font=('Segoe UI', 11))
+            self._set_status(
+                f'File siap: {name} ({size_str}). Klik "Kirim ke Drive" untuk upload.',
+                'success')
 
         self.upload_btn.configure(state='normal')
         self.clear_btn.configure(state='normal')
@@ -278,26 +292,20 @@ class DriveUploadPanel(ttk.Frame):
                 img.thumbnail((500, 400), Image.LANCZOS)
                 photo = ImageTk.PhotoImage(img)
                 self._photo_ref = photo
-                self.preview_label.configure(
-                    image=photo, text='',
-                    bg='#e8e8e8', relief='groove')
+                self.preview_label.configure(image=photo, text='')
 
                 self._auto_filename(ext='.png')
                 self.upload_btn.configure(state='normal')
                 self.clear_btn.configure(state='normal')
-                self.status.configure(
-                    text=f'✅ Gambar clipboard siap ({ow}×{oh} px). Klik "📤 Kirim ke Drive" untuk upload.',
-                    foreground='#2e7d32')
+                self._set_status(
+                    f'Gambar clipboard siap ({ow}×{oh} px). Klik "Kirim ke Drive" untuk upload.',
+                    'success')
                 return
             except Exception as e:
-                self.status.configure(
-                    text=f'⚠️ Gagal memproses gambar clipboard: {e}',
-                    foreground='#c0392b')
+                self._set_status(f'Gagal memproses gambar clipboard: {e}', 'error')
                 return
 
-        self.status.configure(
-            text='⚠️ Clipboard kosong atau tidak berisi gambar / path file.',
-            foreground='#c0392b')
+        self._set_status('Clipboard kosong atau tidak berisi gambar / path file.', 'error')
 
     # ---- clear preview ----
 
@@ -306,31 +314,26 @@ class DriveUploadPanel(ttk.Frame):
         self._pil_image = None
         self._photo_ref = None
         self.preview_label.configure(
-            image='', text='📋 Paste gambar dari clipboard\n'
-                           'ATAU\n'
-                           '📤 Kirim file apa saja dari tab Folder / pilih via tombol "Pilih File..."\n\n'
-                           '(Mendukung semua format: Gambar, PDF, Word, Excel, PPT, Kode, Zip, Teks, dll.)',
-            fg='#666')
+            image='', text='Paste gambar dari clipboard\n'
+                           'atau\n'
+                           'kirim file dari tab Folder / pilih lewat tombol "Pilih File..."\n\n'
+                           '(Mendukung semua format: gambar, PDF, Word, Excel, PPT, kode, zip, teks, dll.)')
         self._auto_filename(ext='.png')
         self.upload_btn.configure(state='disabled')
         self.clear_btn.configure(state='disabled')
-        self.status.configure(
-            text='Siap. Pilih file atau paste gambar dari clipboard lalu kirim ke Google Drive.',
-            foreground='#888')
+        self._set_status('Siap. Pilih file atau paste gambar dari clipboard lalu kirim ke Google Drive.', 'muted')
 
     # ---- buka folder di browser ----
 
     def _open_folder_in_browser(self):
         url = self.url_var.get().strip()
         if not url:
-            self.status.configure(
-                text='⚠️ Kolom link folder masih kosong.',
-                foreground='#c0392b')
+            self._set_status('Kolom link folder masih kosong.', 'error')
             return
         try:
             parse_drive_folder_id(url)  # validasi
         except ValueError as e:
-            self.status.configure(text=f'⚠️ {e}', foreground='#c0392b')
+            self._set_status(str(e), 'error')
             return
         webbrowser.open(url)
 
@@ -396,22 +399,18 @@ class DriveUploadPanel(ttk.Frame):
     def _start_upload(self):
         """Validasi input lalu jalankan upload di background thread."""
         if self._pil_image is None and (not self._source_file_path or not os.path.isfile(self._source_file_path)):
-            self.status.configure(
-                text='⚠️ Belum ada file atau gambar yang dipilih untuk diupload.',
-                foreground='#c0392b')
+            self._set_status('Belum ada file atau gambar yang dipilih untuk diupload.', 'error')
             return
 
         url = self.url_var.get().strip()
         if not url:
-            self.status.configure(
-                text='⚠️ Kolom link folder masih kosong.',
-                foreground='#c0392b')
+            self._set_status('Kolom link folder masih kosong.', 'error')
             return
 
         try:
             folder_id = parse_drive_folder_id(url)
         except ValueError as e:
-            self.status.configure(text=f'⚠️ {e}', foreground='#c0392b')
+            self._set_status(str(e), 'error')
             return
 
         stem = self.filename_var.get().strip()
@@ -430,9 +429,7 @@ class DriveUploadPanel(ttk.Frame):
         self.upload_btn.configure(state='disabled')
         self.paste_btn.configure(state='disabled')
         self.pick_file_btn.configure(state='disabled')
-        self.status.configure(
-            text=f'⏳ Mengunggah "{full_filename}" ke Google Drive...',
-            foreground='#1565c0')
+        self._set_status(f'Mengunggah "{full_filename}" ke Google Drive...', 'info')
         self.update_idletasks()
 
         # Jalankan upload di thread terpisah supaya UI tidak freeze
@@ -495,9 +492,7 @@ class DriveUploadPanel(ttk.Frame):
         self.paste_btn.configure(state='normal')
         self.pick_file_btn.configure(state='normal')
         now = datetime.datetime.now().strftime('%H:%M:%S')
-        self.status.configure(
-            text=f'✅ Berhasil dikirim ke Drive: {file_name} ({now})',
-            foreground='#2e7d32')
+        self._set_status(f'Berhasil dikirim ke Drive: {file_name} ({now})', 'success')
         # Auto-generate nama baru untuk upload berikutnya
         self._auto_filename(ext=self.ext_var.get())
 
@@ -506,9 +501,7 @@ class DriveUploadPanel(ttk.Frame):
         self.upload_btn.configure(state='normal')
         self.paste_btn.configure(state='normal')
         self.pick_file_btn.configure(state='normal')
-        self.status.configure(
-            text=f'❌ Gagal upload: {error_msg}',
-            foreground='#c0392b')
+        self._set_status(f'Gagal upload: {error_msg}', 'error')
 
     @staticmethod
     def _fmt_size(size):

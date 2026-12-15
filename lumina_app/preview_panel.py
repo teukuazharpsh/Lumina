@@ -10,7 +10,6 @@ import tkinter as tk
 from tkinter import ttk
 
 from .constants import (
-    PREVIEW_THEME,
     MAX_PREVIEW_BYTES,
     LANG_KEYWORDS,
     EXT_TO_LANG,
@@ -50,12 +49,74 @@ class PreviewPanel(ttk.Frame):
         # State Code Preview
         self._code_font_size = 10
 
+        self._tokens = self.app_root.theme.tokens()
+        self._code_theme = self._tokens['code']
+
         self._build_ui()
+        try:
+            self.app_root.theme.register(self._apply_theme)
+        except Exception:
+            pass
+
+    def _apply_theme(self, t):
+        self._tokens = t
+        ct = t['code']
+        self._code_theme = ct
+
+        # Frame & canvas berlatar kode
+        for widget in (self.code_frame, self._code_top, self.image_frame,
+                       self._img_canvas_frame, self.img_canvas,
+                       self.img_label, self.pdf_frame, self._pdf_canvas_frame,
+                       self.pdf_canvas, self.pdf_img_label, self.msg_frame):
+            try:
+                widget.configure(bg=ct['bg'])
+            except Exception:
+                pass
+
+        # Toolbar (gelap di mode apa pun, mengikuti palet kode)
+        for bar in (self._code_toolbar, self._img_toolbar, self._pdf_nav):
+            try:
+                bar.configure(bg=ct['lineno_bg'])
+            except Exception:
+                pass
+        for lbl in (self.code_font_label, self.img_zoom_label, self.pdf_zoom_label):
+            try:
+                lbl.configure(bg=ct['lineno_bg'], fg=ct['fg'])
+            except Exception:
+                pass
+        for lbl in (self.code_path_label, self.img_path_label, self.pdf_page_label):
+            try:
+                lbl.configure(bg=ct['lineno_bg'], fg=ct['fg'])
+            except Exception:
+                pass
+
+        # Text widget kode & nomor baris
+        try:
+            self.code_text.configure(
+                bg=ct['bg'], fg=ct['fg'], insertbackground=ct['fg'],
+                selectbackground=ct['select_bg'], selectforeground=ct['fg'],
+            )
+            self.line_numbers.configure(
+                bg=ct['lineno_bg'], fg=ct['lineno_fg'],
+                selectbackground=ct['lineno_bg'], selectforeground=ct['lineno_fg'],
+            )
+            self.msg_label.configure(bg=ct['bg'], fg=ct['fg'])
+        except Exception:
+            pass
+
+        # Warna syntax highlighting
+        reserved = ('bg', 'fg', 'lineno_bg', 'lineno_fg', 'select_bg', 'name')
+        for tag, color in ct.items():
+            if tag in reserved or not isinstance(color, str):
+                continue
+            try:
+                self.code_text.tag_configure(tag, foreground=color)
+            except Exception:
+                pass
 
     def _build_ui(self):
         # Header
-        self.header = ttk.Label(self, text='Klik file untuk preview',
-                                foreground='#888', font=('Segoe UI', 10))
+        self.header = ttk.Label(self, text='Klik file untuk preview', style='Section.TLabel')
         self.header.pack(fill='x', padx=8, pady=(8, 4))
         ttk.Separator(self, orient='horizontal').pack(fill='x', padx=8)
 
@@ -64,23 +125,23 @@ class PreviewPanel(ttk.Frame):
         self.body.pack(fill='both', expand=True)
 
         # ---- Code view (Text + line numbers) ----
-        self.code_frame = tk.Frame(self.body, bg=PREVIEW_THEME['bg'])
+        self.code_frame = tk.Frame(self.body, bg=self._code_theme['bg'])
 
         # Toolbar atas code view
-        code_toolbar = tk.Frame(self.code_frame, bg='#1e2127')
+        self._code_toolbar = code_toolbar = tk.Frame(self.code_frame, bg=self._code_theme['lineno_bg'])
         code_toolbar.pack(fill='x')
 
         self.code_zoom_out_btn = ttk.Button(
-            code_toolbar, text='➖', width=3, command=self._code_zoom_out)
+            code_toolbar, text='-', width=3, command=self._code_zoom_out)
         self.code_zoom_out_btn.pack(side='left', padx=(6, 2), pady=4)
 
         self.code_font_label = tk.Label(
-            code_toolbar, text='10pt', bg='#1e2127', fg='#abb2bf',
+            code_toolbar, text='10pt', bg=self._code_theme['lineno_bg'], fg=self._code_theme['fg'],
             font=('Segoe UI', 9), width=5)
         self.code_font_label.pack(side='left', padx=2)
 
         self.code_zoom_in_btn = ttk.Button(
-            code_toolbar, text='➕', width=3, command=self._code_zoom_in)
+            code_toolbar, text='+', width=3, command=self._code_zoom_in)
         self.code_zoom_in_btn.pack(side='left', padx=2, pady=4)
 
         self.code_zoom_reset_btn = ttk.Button(
@@ -88,33 +149,33 @@ class PreviewPanel(ttk.Frame):
         self.code_zoom_reset_btn.pack(side='left', padx=2, pady=4)
 
         self.code_open_btn = ttk.Button(
-            code_toolbar, text='📂 Buka dengan Aplikasi Default',
+            code_toolbar, text='Buka dengan Aplikasi Default',
             command=self._open_external)
         self.code_open_btn.pack(side='right', padx=6, pady=4)
 
         self.code_path_label = tk.Label(
-            code_toolbar, text='', bg='#1e2127', fg='#abb2bf',
+            code_toolbar, text='', bg=self._code_theme['lineno_bg'], fg=self._code_theme['fg'],
             font=('Segoe UI', 9), anchor='w')
         self.code_path_label.pack(side='left', padx=8, fill='x', expand=True)
 
-        code_top = tk.Frame(self.code_frame, bg=PREVIEW_THEME['bg'])
+        self._code_top = code_top = tk.Frame(self.code_frame, bg=self._code_theme['bg'])
         code_top.pack(fill='both', expand=True)
 
         self.line_numbers = tk.Text(
             code_top, width=5, padx=4, pady=8,
-            bg=PREVIEW_THEME['lineno_bg'], fg=PREVIEW_THEME['lineno_fg'],
+            bg=self._code_theme['lineno_bg'], fg=self._code_theme['lineno_fg'],
             bd=0, highlightthickness=0, state='disabled',
             font=('Consolas', self._code_font_size), takefocus=0, cursor='arrow',
-            selectbackground=PREVIEW_THEME['lineno_bg'],
-            selectforeground=PREVIEW_THEME['lineno_fg'],
+            selectbackground=self._code_theme['lineno_bg'],
+            selectforeground=self._code_theme['lineno_fg'],
         )
         self.line_numbers.pack(side='left', fill='y')
 
         self.code_text = tk.Text(
             code_top, wrap='none', padx=8, pady=8,
-            bg=PREVIEW_THEME['bg'], fg=PREVIEW_THEME['fg'],
-            insertbackground=PREVIEW_THEME['fg'],
-            selectbackground=PREVIEW_THEME['select_bg'],
+            bg=self._code_theme['bg'], fg=self._code_theme['fg'],
+            insertbackground=self._code_theme['fg'],
+            selectbackground=self._code_theme['select_bg'],
             bd=0, highlightthickness=0,
             font=('Consolas', self._code_font_size), state='disabled', cursor='arrow',
         )
@@ -143,27 +204,27 @@ class PreviewPanel(ttk.Frame):
             lambda e: self.code_text.xview_scroll(int(-1 * (e.delta / 120)), 'units'))
 
         # Daftarkan tag warna untuk syntax highlighting
-        for tag, color in PREVIEW_THEME.items():
+        for tag, color in self._code_theme.items():
             if tag not in ('bg', 'fg', 'lineno_bg', 'lineno_fg', 'select_bg'):
                 self.code_text.tag_configure(tag, foreground=color)
 
         # ---- Image view (Canvas + Dual Scrollbars + Zoom Controls) ----
-        self.image_frame = tk.Frame(self.body, bg=PREVIEW_THEME['bg'])
+        self.image_frame = tk.Frame(self.body, bg=self._code_theme['bg'])
 
-        img_toolbar = tk.Frame(self.image_frame, bg='#1e2127')
+        self._img_toolbar = img_toolbar = tk.Frame(self.image_frame, bg=self._code_theme['lineno_bg'])
         img_toolbar.pack(fill='x')
 
         self.img_zoom_out_btn = ttk.Button(
-            img_toolbar, text='➖', width=3, command=self._img_zoom_out)
+            img_toolbar, text='-', width=3, command=self._img_zoom_out)
         self.img_zoom_out_btn.pack(side='left', padx=(6, 2), pady=4)
 
         self.img_zoom_label = tk.Label(
-            img_toolbar, text='100%', bg='#1e2127', fg='#abb2bf',
+            img_toolbar, text='100%', bg=self._code_theme['lineno_bg'], fg=self._code_theme['fg'],
             font=('Segoe UI', 9), width=6)
         self.img_zoom_label.pack(side='left', padx=2)
 
         self.img_zoom_in_btn = ttk.Button(
-            img_toolbar, text='➕', width=3, command=self._img_zoom_in)
+            img_toolbar, text='+', width=3, command=self._img_zoom_in)
         self.img_zoom_in_btn.pack(side='left', padx=2, pady=4)
 
         self.img_zoom_fit_btn = ttk.Button(
@@ -175,20 +236,20 @@ class PreviewPanel(ttk.Frame):
         self.img_zoom_100_btn.pack(side='left', padx=2, pady=4)
 
         self.img_open_btn = ttk.Button(
-            img_toolbar, text='📂 Buka dengan Aplikasi Default',
+            img_toolbar, text='Buka dengan Aplikasi Default',
             command=self._open_external)
         self.img_open_btn.pack(side='right', padx=6, pady=4)
 
         self.img_path_label = tk.Label(
-            img_toolbar, text='', bg='#1e2127', fg='#abb2bf',
+            img_toolbar, text='', bg=self._code_theme['lineno_bg'], fg=self._code_theme['fg'],
             font=('Segoe UI', 9), anchor='w')
         self.img_path_label.pack(side='left', padx=8, fill='x', expand=True)
 
-        img_canvas_frame = tk.Frame(self.image_frame, bg=PREVIEW_THEME['bg'])
+        self._img_canvas_frame = img_canvas_frame = tk.Frame(self.image_frame, bg=self._code_theme['bg'])
         img_canvas_frame.pack(fill='both', expand=True)
 
         self.img_canvas = tk.Canvas(
-            img_canvas_frame, bg=PREVIEW_THEME['bg'], highlightthickness=0)
+            img_canvas_frame, bg=self._code_theme['bg'], highlightthickness=0)
         self.img_canvas.pack(side='left', fill='both', expand=True)
 
         img_vsb = ttk.Scrollbar(img_canvas_frame, orient='vertical',
@@ -201,7 +262,7 @@ class PreviewPanel(ttk.Frame):
 
         self.img_canvas.configure(xscrollcommand=img_hsb.set, yscrollcommand=img_vsb.set)
 
-        self.img_label = tk.Label(self.img_canvas, bg=PREVIEW_THEME['bg'])
+        self.img_label = tk.Label(self.img_canvas, bg=self._code_theme['bg'])
         self.img_canvas.create_window((0, 0), window=self.img_label, anchor='nw')
 
         self.img_label.bind('<Configure>',
@@ -233,45 +294,45 @@ class PreviewPanel(ttk.Frame):
         thsb.pack(fill='x')
 
         # ---- PDF view (rendered pages + navigasi + zoom + dual scrollbars) ----
-        self.pdf_frame = tk.Frame(self.body, bg=PREVIEW_THEME['bg'])
+        self.pdf_frame = tk.Frame(self.body, bg=self._code_theme['bg'])
 
-        pdf_nav = tk.Frame(self.pdf_frame, bg='#1e2127')
+        self._pdf_nav = pdf_nav = tk.Frame(self.pdf_frame, bg=self._code_theme['lineno_bg'])
         pdf_nav.pack(fill='x')
-        self.pdf_prev_btn = ttk.Button(pdf_nav, text='◀ Sebelumnya',
+        self.pdf_prev_btn = ttk.Button(pdf_nav, text='Sebelumnya',
                                         command=self._pdf_prev)
         self.pdf_prev_btn.pack(side='left', padx=(6, 2), pady=4)
-        self.pdf_page_label = tk.Label(pdf_nav, text='', bg='#1e2127',
-                                        fg='#abb2bf', font=('Segoe UI', 10))
+        self.pdf_page_label = tk.Label(pdf_nav, text='', bg=self._code_theme['lineno_bg'],
+                                        fg=self._code_theme['fg'], font=('Segoe UI', 10))
         self.pdf_page_label.pack(side='left', padx=4)
-        self.pdf_next_btn = ttk.Button(pdf_nav, text='Berikutnya ▶',
+        self.pdf_next_btn = ttk.Button(pdf_nav, text='Berikutnya',
                                         command=self._pdf_next)
         self.pdf_next_btn.pack(side='left', padx=(2, 8), pady=4)
 
         # PDF Zoom controls
         self.pdf_zoom_out_btn = ttk.Button(
-            pdf_nav, text='➖', width=3, command=self._pdf_zoom_out)
+            pdf_nav, text='-', width=3, command=self._pdf_zoom_out)
         self.pdf_zoom_out_btn.pack(side='left', padx=2, pady=4)
 
         self.pdf_zoom_label = tk.Label(
-            pdf_nav, text='150%', bg='#1e2127', fg='#abb2bf',
+            pdf_nav, text='150%', bg=self._code_theme['lineno_bg'], fg=self._code_theme['fg'],
             font=('Segoe UI', 9), width=6)
         self.pdf_zoom_label.pack(side='left', padx=2)
 
         self.pdf_zoom_in_btn = ttk.Button(
-            pdf_nav, text='➕', width=3, command=self._pdf_zoom_in)
+            pdf_nav, text='+', width=3, command=self._pdf_zoom_in)
         self.pdf_zoom_in_btn.pack(side='left', padx=2, pady=4)
 
         self.pdf_zoom_reset_btn = ttk.Button(
             pdf_nav, text='100%', width=5, command=self._pdf_zoom_reset)
         self.pdf_zoom_reset_btn.pack(side='left', padx=2, pady=4)
 
-        self.pdf_open_btn = ttk.Button(pdf_nav, text='📂 Buka di PDF Reader',
+        self.pdf_open_btn = ttk.Button(pdf_nav, text='Buka di PDF Reader',
                                         command=self._open_external)
         self.pdf_open_btn.pack(side='right', padx=6, pady=4)
 
-        pdf_canvas_frame = tk.Frame(self.pdf_frame, bg=PREVIEW_THEME['bg'])
+        self._pdf_canvas_frame = pdf_canvas_frame = tk.Frame(self.pdf_frame, bg=self._code_theme['bg'])
         pdf_canvas_frame.pack(fill='both', expand=True)
-        self.pdf_canvas = tk.Canvas(pdf_canvas_frame, bg=PREVIEW_THEME['bg'],
+        self.pdf_canvas = tk.Canvas(pdf_canvas_frame, bg=self._code_theme['bg'],
                                      highlightthickness=0)
         self.pdf_canvas.pack(side='left', fill='both', expand=True)
 
@@ -285,7 +346,7 @@ class PreviewPanel(ttk.Frame):
 
         self.pdf_canvas.configure(xscrollcommand=pdf_hsb.set, yscrollcommand=pdf_vsb.set)
 
-        self.pdf_img_label = tk.Label(self.pdf_canvas, bg=PREVIEW_THEME['bg'])
+        self.pdf_img_label = tk.Label(self.pdf_canvas, bg=self._code_theme['bg'])
         self.pdf_canvas.create_window((0, 0), window=self.pdf_img_label,
                                        anchor='nw')
         self.pdf_img_label.bind('<Configure>',
@@ -301,25 +362,24 @@ class PreviewPanel(ttk.Frame):
         self.pdf_img_label.bind('<Shift-MouseWheel>', self._on_pdf_shift_mousewheel)
 
         # ---- Message view (error / unsupported) ----
-        self.msg_frame = tk.Frame(self.body, bg=PREVIEW_THEME['bg'])
+        self.msg_frame = tk.Frame(self.body, bg=self._code_theme['bg'])
         self.msg_label = tk.Label(
-            self.msg_frame, bg=PREVIEW_THEME['bg'], fg=PREVIEW_THEME['fg'],
+            self.msg_frame, bg=self._code_theme['bg'], fg=self._code_theme['fg'],
             font=('Segoe UI', 11), wraplength=350, justify='center',
         )
         self.msg_label.pack(expand=True)
         self.open_ext_btn = ttk.Button(
-            self.msg_frame, text='📂 Buka dengan Aplikasi Default',
+            self.msg_frame, text='Buka dengan Aplikasi Default',
             command=self._open_external)
         self.open_ext_btn.pack(pady=(0, 20))
 
         # Footer / status bar
-        self.footer = ttk.Label(self, text='', foreground='#888',
-                                font=('Segoe UI', 9))
+        self.footer = ttk.Label(self, text='', style='StatusMuted.TLabel')
         self.footer.pack(fill='x', padx=8, pady=(4, 8))
 
         # Tampilan awal: pesan instruksi
         self._show_view('msg')
-        self.msg_label.configure(text='👈 Klik file di tree untuk melihat isinya')
+        self.msg_label.configure(text='Pilih file di tree untuk melihat isinya')
         self.open_ext_btn.pack_forget()
 
     # ---- switching antar view ----
@@ -344,12 +404,11 @@ class PreviewPanel(ttk.Frame):
         self._current_path = path
         name = Path(path).name
         ext = Path(path).suffix.lower()
-        self.header.configure(text=f'{file_icon(name)} {name}',
-                              foreground='#dcdcdc')
+        self.header.configure(text=f'{file_icon(name)} {name}', style='Section.TLabel')
         try:
             size = os.path.getsize(path)
         except OSError:
-            self._show_msg('⚠️ Tidak bisa membaca file.')
+            self._show_msg('Tidak bisa membaca file.')
             return
         # PDF diproses terpisah (tanpa limit ukuran, render per halaman)
         if ext in PDF_EXTS:
@@ -387,7 +446,7 @@ class PreviewPanel(ttk.Frame):
     def _load_code(self, path, ext, size):
         result = self._read_text(path)
         if result is None:
-            self._show_msg('⚠️ Gagal membaca file.', show_open=True)
+            self._show_msg('Gagal membaca file.', show_open=True)
             return
         content, enc = result
         self._display_code(content, ext, size, enc)
@@ -467,7 +526,7 @@ class PreviewPanel(ttk.Frame):
     def _highlight(self, ext, content):
         """Apply syntax highlighting dengan regex pattern matching."""
         # Hapus tag lama
-        for tag in PREVIEW_THEME:
+        for tag in self._code_theme:
             if tag not in ('bg', 'fg', 'lineno_bg', 'lineno_fg', 'select_bg'):
                 self.code_text.tag_remove(tag, '1.0', 'end')
 
@@ -606,7 +665,7 @@ class PreviewPanel(ttk.Frame):
                 self._photo_ref = photo
                 self.img_label.configure(image=photo, text='')
             except Exception as e:
-                self._show_msg(f'⚠️ Gagal merender gambar:\n{e}', show_open=True)
+                self._show_msg(f'Gagal merender gambar:\n{e}', show_open=True)
                 return
         elif self._img_orig_native is not None:
             # Fallback untuk native PhotoImage (PNG/GIF)
@@ -661,7 +720,7 @@ class PreviewPanel(ttk.Frame):
             self._pdf_total_pages = doc.page_count
             doc.close()
         except Exception as e:
-            self._show_msg(f'⚠️ Gagal membuka PDF:\n{e}', show_open=True)
+            self._show_msg(f'Gagal membuka PDF:\n{e}', show_open=True)
             return
 
         if self._pdf_total_pages == 0:
@@ -708,7 +767,7 @@ class PreviewPanel(ttk.Frame):
             self.footer.configure(
                 text=f'PDF: {total} halaman · Zoom: {int(self._pdf_zoom * 100)}% · {self._fmt_size(self._pdf_size_bytes)}')
         except Exception as e:
-            self._show_msg(f'⚠️ Gagal merender halaman PDF:\n{e}', show_open=True)
+            self._show_msg(f'Gagal merender halaman PDF:\n{e}', show_open=True)
 
     def _pdf_zoom_in(self):
         self._pdf_zoom = min(4.0, round(self._pdf_zoom + 0.25, 2))
@@ -755,7 +814,7 @@ class PreviewPanel(ttk.Frame):
         """Muat file CSV dan tampilkan sebagai tabel."""
         result = self._read_text(path)
         if result is None:
-            self._show_msg('⚠️ Gagal membaca file CSV.', show_open=True)
+            self._show_msg('Gagal membaca file CSV.', show_open=True)
             return
         content, enc = result
         rows = list(csv.reader(io.StringIO(content)))

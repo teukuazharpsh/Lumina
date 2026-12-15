@@ -21,6 +21,7 @@ from .utils import (
     copy_to_clipboard,
     build_tree_text,
 )
+from .theme import style_menu
 
 
 class FolderPanel(ttk.Frame):
@@ -41,6 +42,13 @@ class FolderPanel(ttk.Frame):
         self._search_mode = False
 
         self._build_ui()
+        try:
+            self.app_root.theme.register(self._apply_theme)
+        except Exception:
+            pass
+
+    def _apply_theme(self, t):
+        style_menu(self.menu, t)
 
     # ---------------- UI ----------------
 
@@ -48,31 +56,31 @@ class FolderPanel(ttk.Frame):
         top = ttk.Frame(self)
         top.pack(fill='x', padx=6, pady=6)
 
-        self.pick_btn = ttk.Button(top, text='📂 Pilih Folder', command=self.pick_folder)
+        self.pick_btn = ttk.Button(top, text='Pilih Folder', style='Primary.TButton', command=self.pick_folder)
         self.pick_btn.pack(side='left')
 
-        self.new_folder_btn = ttk.Button(top, text='➕ Folder Baru', command=self._toolbar_new_folder, state='disabled')
-        self.new_folder_btn.pack(side='left', padx=4)
+        self.new_folder_btn = ttk.Button(top, text='+ Folder Baru', style='Secondary.TButton', command=self._toolbar_new_folder, state='disabled')
+        self.new_folder_btn.pack(side='left', padx=(8, 0))
 
-        self.expand_btn = ttk.Button(top, text='Expand All', command=self.expand_all, state='disabled')
-        self.expand_btn.pack(side='left')
+        self.expand_btn = ttk.Button(top, text='Expand All', style='Ghost.TButton', command=self.expand_all, state='disabled')
+        self.expand_btn.pack(side='left', padx=(8, 0))
 
-        self.collapse_btn = ttk.Button(top, text='Collapse All', command=self.collapse_all, state='disabled')
-        self.collapse_btn.pack(side='left', padx=4)
+        self.collapse_btn = ttk.Button(top, text='Collapse All', style='Ghost.TButton', command=self.collapse_all, state='disabled')
+        self.collapse_btn.pack(side='left', padx=(2, 0))
 
-        self.copy_tree_btn = ttk.Button(top, text='📋 Salin Tree', command=self.copy_tree_text, state='disabled')
-        self.copy_tree_btn.pack(side='left')
+        self.copy_tree_btn = ttk.Button(top, text='Salin Tree', style='Secondary.TButton', command=self.copy_tree_text, state='disabled')
+        self.copy_tree_btn.pack(side='left', padx=(8, 0))
 
-        self.path_label = ttk.Label(top, text='Belum dipilih', foreground='#888')
+        self.path_label = ttk.Label(top, text='Belum dipilih', style='Muted.TLabel')
         self.path_label.pack(side='left', padx=10)
 
         search_row = ttk.Frame(self)
-        search_row.pack(fill='x', padx=6)
-        ttk.Label(search_row, text='🔍').pack(side='left')
+        search_row.pack(fill='x', padx=6, pady=(0, 4))
+        ttk.Label(search_row, text='Cari', style='Muted.TLabel').pack(side='left')
         self.search_var = tk.StringVar()
         self.search_var.trace_add('write', self._on_search_change)
         self.search_entry = ttk.Entry(search_row, textvariable=self.search_var, state='disabled')
-        self.search_entry.pack(side='left', fill='x', expand=True, padx=4, pady=4)
+        self.search_entry.pack(side='left', fill='x', expand=True, padx=(6, 0), pady=2)
 
         tree_frame = ttk.Frame(self)
         tree_frame.pack(fill='both', expand=True, padx=6, pady=(0, 6))
@@ -93,7 +101,7 @@ class FolderPanel(ttk.Frame):
         self.tree.bind('<F2>', lambda e: self._shortcut_rename())
         self.tree.bind('<Delete>', lambda e: self._shortcut_delete())
 
-        self.status = ttk.Label(self, text='—', foreground='#888')
+        self.status = ttk.Label(self, text='—', style='StatusMuted.TLabel')
         self.status.pack(fill='x', padx=6, pady=(0, 6))
 
         self.menu = tk.Menu(self, tearoff=0)
@@ -325,20 +333,20 @@ class FolderPanel(ttk.Frame):
         ext = Path(real_path).suffix.lower() if is_file else ''
 
         self.menu.delete(0, 'end')
-        self.menu.add_command(label='📄 Buka', command=self._menu_open)
+        self.menu.add_command(label='Buka', command=self._menu_open)
         self.menu.add_separator()
-        self.menu.add_command(label='✏️ Ganti Nama (Rename)', command=self._menu_rename)
-        self.menu.add_command(label='📁 Buat Folder Baru di Sini', command=self._menu_new_folder)
-        self.menu.add_command(label='🗑️ Hapus', command=self._menu_delete)
+        self.menu.add_command(label='Ganti Nama', command=self._menu_rename)
+        self.menu.add_command(label='Buat Folder Baru di Sini', command=self._menu_new_folder)
+        self.menu.add_command(label='Hapus', command=self._menu_delete)
         self.menu.add_separator()
 
         if is_file:
-            self.menu.add_command(label='📤 Kirim ke Tab Upload ke Drive', command=self._menu_send_to_upload)
+            self.menu.add_command(label='Kirim ke Tab Upload ke Drive', command=self._menu_send_to_upload)
             if ext in (IMAGE_EXTS_NATIVE | IMAGE_EXTS_PILLOW):
-                self.menu.add_command(label='📋 Salin Gambar (ke Clipboard)', command=self._menu_copy_image)
+                self.menu.add_command(label='Salin Gambar ke Clipboard', command=self._menu_copy_image)
             self.menu.add_separator()
 
-        self.menu.add_command(label='📋 Salin Path Lengkap', command=self._menu_copy)
+        self.menu.add_command(label='Salin Path Lengkap', command=self._menu_copy)
         self.menu.tk_popup(event.x_root, event.y_root)
 
     def _shortcut_rename(self):
@@ -395,7 +403,7 @@ class FolderPanel(ttk.Frame):
                     self.open_paths.discard(str(old_path))
                     self.open_paths.add(str(new_path))
             self.refresh(force=True)
-            self.status.configure(text=f'✏️ Berhasil ganti nama: {new_name}')
+            self.status.configure(text=f'Berhasil ganti nama: {new_name}')
             self.after(2800, self._update_status)
         except Exception as e:
             messagebox.showerror('Gagal Mengganti Nama', f'Error: {e}')
@@ -432,7 +440,7 @@ class FolderPanel(ttk.Frame):
             new_folder_path.mkdir(parents=True, exist_ok=False)
             self.open_paths.add(str(target_dir))
             self.refresh(force=True)
-            self.status.configure(text=f'📁 Folder baru dibuat: {folder_name}')
+            self.status.configure(text=f'Folder baru dibuat: {folder_name}')
             self.after(2800, self._update_status)
         except Exception as e:
             messagebox.showerror('Gagal Membuat Folder', f'Error: {e}')
@@ -453,7 +461,7 @@ class FolderPanel(ttk.Frame):
         item_type = 'Folder' if is_folder else 'File'
         confirm_msg = f'Apakah Anda yakin ingin menghapus {item_type.lower()}:\n"{target_path.name}"?'
         if is_folder:
-            confirm_msg += '\n\n⚠️ Semua isi di dalam folder ini juga akan terhapus!'
+            confirm_msg += '\n\nSemua isi di dalam folder ini juga akan terhapus!'
 
         if not messagebox.askyesno(f'Konfirmasi Hapus {item_type}', confirm_msg, icon='warning', parent=self):
             return
@@ -466,7 +474,7 @@ class FolderPanel(ttk.Frame):
                 target_path.unlink()
 
             self.refresh(force=True)
-            self.status.configure(text=f'🗑️ {item_type} berhasil dihapus: {target_path.name}')
+            self.status.configure(text=f'{item_type} berhasil dihapus: {target_path.name}')
             self.after(2800, self._update_status)
         except Exception as e:
             messagebox.showerror('Gagal Menghapus', f'Error: {e}')
@@ -481,14 +489,14 @@ class FolderPanel(ttk.Frame):
         if self._menu_target:
             real_path = self._get_path(self._menu_target)
             copy_to_clipboard(self.app_root, real_path)
-            self.status.configure(text=f'📋 Gambar disalin ke clipboard: {Path(real_path).name}')
+            self.status.configure(text=f'Gambar disalin ke clipboard: {Path(real_path).name}')
             self.after(2800, self._update_status)
 
     def _menu_copy(self):
         if self._menu_target:
             real_path = self._get_path(self._menu_target)
             copy_to_clipboard(self.app_root, real_path)
-            self.status.configure(text=f'📋 Disalin: {real_path}')
+            self.status.configure(text=f'Disalin: {real_path}')
             self.after(2800, self._update_status)
 
     # ---------------- preview file ----------------
@@ -507,7 +515,7 @@ class FolderPanel(ttk.Frame):
     def copy_tree_text(self):
         if not self.root_path:
             return
-        self.status.configure(text='⏳ Memindai struktur folder...')
+        self.status.configure(text='Memindai struktur folder...')
         root_path = self.root_path
 
         def worker():
@@ -522,7 +530,7 @@ class FolderPanel(ttk.Frame):
 
     def _finish_copy_tree(self, text):
         copy_to_clipboard(self.app_root, text)
-        self.status.configure(text=f'📋 Struktur tree disalin ({len(text.splitlines())} baris)')
+        self.status.configure(text=f'Struktur tree disalin ({len(text.splitlines())} baris)')
         self.after(2800, self._update_status)
 
     # ---------------- expand / collapse / search ----------------
@@ -597,7 +605,7 @@ class FolderPanel(ttk.Frame):
         self._search_after_id = None
         if token != self._search_token or not self.root_path:
             return
-        self.status.configure(text=f'🔍 Mencari "{query}"...')
+        self.status.configure(text=f'Mencari "{query}"...')
         root_path = self.root_path
 
         def worker():
@@ -674,4 +682,4 @@ class FolderPanel(ttk.Frame):
         if self.search_var.get().strip():
             return  # biar tidak menimpa info hasil pencarian
         now = datetime.datetime.now().strftime('%H:%M:%S')
-        self.status.configure(text=f'● auto-sync tiap {POLL_MS // 1000} dtk · terakhir {now}')
+        self.status.configure(text=f'Auto-sync setiap {POLL_MS // 1000} dtk · terakhir {now}')

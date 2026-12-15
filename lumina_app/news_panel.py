@@ -24,6 +24,7 @@ from .news_utils import (
     extract_rss_image,
 )
 from .utils import get_persistent_dir
+from .theme import style_menu, style_text
 
 
 # ------------------------------------------------------------
@@ -59,10 +60,38 @@ class NewsFeedView(ttk.Frame):
         self.is_loading = False
         self.is_translated = False
         self._loaded_once = False
+        self._tokens = self.app.theme.tokens()
 
         self._build_ui()
+        try:
+            self.app.theme.register(self._apply_theme)
+        except Exception:
+            pass
         # Feed TIDAK dimuat otomatis di sini — NewsPanel akan memanggil
         # ensure_loaded() hanya untuk sub-tab yang benar-benar dibuka.
+
+    def _apply_theme(self, t):
+        self._tokens = t
+        try:
+            self.tree.tag_configure('odd', background=t['zebra_odd'])
+            self.tree.tag_configure('even', background=t['zebra_even'])
+        except Exception:
+            pass
+        style_menu(self.context_menu, t)
+        if self.desc_text is not None:
+            style_text(self.desc_text, t, bg_key='surface')
+        # Render ulang konten agar HTML ikut tema
+        art = self._get_selected_article()
+        if art:
+            try:
+                self._render_article_card(art)
+            except Exception:
+                pass
+        elif self.browser is not None:
+            try:
+                self._load_placeholder_page()
+            except Exception:
+                pass
 
     def ensure_loaded(self):
         """Muat feed saat sub-tab pertama kali dibuka (hindari 6 fetch serentak saat startup)."""
@@ -70,24 +99,25 @@ class NewsFeedView(ttk.Frame):
             self.load_feed()
 
     def _build_ui(self):
+        t = self._tokens
         # Top toolbar untuk search & refresh
         top_bar = ttk.Frame(self)
         top_bar.pack(fill='x', padx=6, pady=(6, 4))
 
-        self.refresh_btn = ttk.Button(top_bar, text='🔄 Segarkan', command=self.load_feed)
-        self.refresh_btn.pack(side='left', padx=(0, 6))
+        self.refresh_btn = ttk.Button(top_bar, text='Segarkan', style='Secondary.TButton', command=self.load_feed)
+        self.refresh_btn.pack(side='left', padx=(0, 8))
 
-        ttk.Label(top_bar, text='🔍 Cari:').pack(side='left', padx=(4, 2))
+        ttk.Label(top_bar, text='Cari', style='Muted.TLabel').pack(side='left', padx=(0, 4))
         self.search_var = tk.StringVar()
         self.search_var.trace_add('write', self._on_search_change)
         self.search_entry = ttk.Entry(top_bar, textvariable=self.search_var, width=28)
-        self.search_entry.pack(side='left', padx=(0, 2))
+        self.search_entry.pack(side='left', padx=(0, 4))
 
-        self.clear_search_btn = ttk.Button(top_bar, text='✕', width=3, command=self._clear_search)
+        self.clear_search_btn = ttk.Button(top_bar, text='X', width=3, style='Ghost.TButton', command=self._clear_search)
         self.clear_search_btn.pack(side='left', padx=(0, 8))
 
-        self.status_var = tk.StringVar(value='⏳ Menyiapkan feed...')
-        self.status_lbl = ttk.Label(top_bar, textvariable=self.status_var, foreground='#555')
+        self.status_var = tk.StringVar(value='Menyiapkan feed...')
+        self.status_lbl = ttk.Label(top_bar, textvariable=self.status_var, style='StatusMuted.TLabel')
         self.status_lbl.pack(side='right', padx=4)
 
         # PanedWindow: Kiri Daftar Berita, Kanan Preview Berita (Reader Mode)
@@ -116,16 +146,16 @@ class NewsFeedView(ttk.Frame):
         tree_scroll_x.config(command=self.tree.xview)
         self.tree.pack(fill='both', expand=True)
 
-        self.tree.heading('time', text='🕒 Waktu')
-        self.tree.heading('source', text='📰 Sumber')
-        self.tree.heading('title', text='📌 Judul Berita')
+        self.tree.heading('time', text='Waktu')
+        self.tree.heading('source', text='Sumber')
+        self.tree.heading('title', text='Judul Berita')
 
         self.tree.column('time', width=120, minwidth=100, stretch=False, anchor='center')
         self.tree.column('source', width=130, minwidth=100, stretch=False, anchor='w')
         self.tree.column('title', width=360, minwidth=220, stretch=True, anchor='w')
 
-        self.tree.tag_configure('odd', background='#ffffff')
-        self.tree.tag_configure('even', background='#f8f9fa')
+        self.tree.tag_configure('odd', background=t['zebra_odd'])
+        self.tree.tag_configure('even', background=t['zebra_even'])
 
         self.tree.bind('<<TreeviewSelect>>', self._on_select_article)
         self.tree.bind('<Double-1>', lambda e: self.open_in_browser())
@@ -133,16 +163,16 @@ class NewsFeedView(ttk.Frame):
 
         # Menu Klik Kanan
         self.context_menu = tk.Menu(self, tearoff=False)
-        self.context_menu.add_command(label='🌐 Buka Berita di Browser Komputer (Chrome/Edge)', command=self.open_in_browser)
-        self.context_menu.add_command(label='📋 Salin Link Berita', command=self.copy_link)
-        self.context_menu.add_command(label='📋 Salin Judul Berita', command=self.copy_title)
+        self.context_menu.add_command(label='Buka Berita di Browser', command=self.open_in_browser)
+        self.context_menu.add_command(label='Salin Link Berita', command=self.copy_link)
+        self.context_menu.add_command(label='Salin Judul Berita', command=self.copy_title)
         self.context_menu.add_separator()
-        self.context_menu.add_command(label='🔄 Segarkan Feed Ini', command=self.load_feed)
+        self.context_menu.add_command(label='Segarkan Feed Ini', command=self.load_feed)
 
         self.tree.bind('<Button-3>', self._show_context_menu)
 
         # --- PANEL KANAN: READER MODE / PREVIEW BERITA ---
-        right_frame = ttk.LabelFrame(paned, text=' 📰 Preview & Pembaca Berita ')
+        right_frame = ttk.LabelFrame(paned, text='Preview & Pembaca Berita')
         paned.add(right_frame, weight=3)
 
         # Toolbar Aksi Browser / Artikel
@@ -154,13 +184,13 @@ class NewsFeedView(ttk.Frame):
         self.url_entry.pack(side='left', fill='x', expand=True, padx=(0, 6))
         self.url_entry.bind('<Return>', lambda e: self.open_in_browser())
 
-        self.ext_browser_btn = ttk.Button(nav_bar, text='🌐 Buka di Browser', command=self.open_in_browser, state='disabled')
+        self.ext_browser_btn = ttk.Button(nav_bar, text='Buka di Browser', style='Secondary.TButton', command=self.open_in_browser, state='disabled')
         self.ext_browser_btn.pack(side='right', padx=(2, 0))
 
-        self.copy_url_btn = ttk.Button(nav_bar, text='📋 Salin Link', command=self.copy_link, state='disabled')
+        self.copy_url_btn = ttk.Button(nav_bar, text='Salin Link', style='Secondary.TButton', command=self.copy_link, state='disabled')
         self.copy_url_btn.pack(side='right', padx=(2, 2))
 
-        self.translate_btn = ttk.Button(nav_bar, text='🇮🇩 Terjemahkan', command=self._toggle_translate, state='disabled')
+        self.translate_btn = ttk.Button(nav_bar, text='Terjemahkan', style='Secondary.TButton', command=self._toggle_translate, state='disabled')
         self.translate_btn.pack(side='right', padx=(0, 2))
 
         # Kontainer Preview — HtmlFrame baru dibuat saat artikel pertama dipilih
@@ -176,10 +206,6 @@ class NewsFeedView(ttk.Frame):
             browser_container,
             wrap='word',
             font=('Segoe UI', 10),
-            bg='#ffffff',
-            fg='#222222',
-            relief='solid',
-            borderwidth=1,
             padx=12,
             pady=12,
             yscrollcommand=desc_scroll.set
@@ -214,24 +240,25 @@ class NewsFeedView(ttk.Frame):
 
     def _load_placeholder_page(self):
         if self.browser:
-            html_code = """
+            h = self._tokens['html']
+            html_code = f"""
             <!DOCTYPE html>
             <html>
             <head>
               <meta charset="utf-8">
               <style>
-                body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f8f9fa; color: #333; margin: 0; padding: 24px; text-align: center; }
-                .box { background: #ffffff; border: 1px solid #e0e0e0; border-radius: 12px; padding: 36px 24px; max-width: 540px; margin: 40px auto; box-shadow: 0 4px 14px rgba(0,0,0,0.05); }
-                .badge { display: inline-block; background: #e3f2fd; color: #1565c0; padding: 6px 14px; border-radius: 16px; font-size: 13px; font-weight: bold; margin-bottom: 14px; }
-                h2 { color: #1a237e; margin: 0 0 10px 0; font-size: 20px; }
-                p { color: #666; font-size: 14px; line-height: 1.6; margin: 0; }
+                body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: {h['body_bg']}; color: {h['text']}; margin: 0; padding: 24px; text-align: center; }}
+                .box {{ background: {h['card_bg']}; border: 1px solid {h['border']}; border-radius: 12px; padding: 36px 24px; max-width: 540px; margin: 40px auto; }}
+                .badge {{ display: inline-block; background: {h['badge_bg']}; color: {h['badge_fg']}; padding: 6px 14px; border-radius: 16px; font-size: 13px; font-weight: bold; margin-bottom: 14px; }}
+                h2 {{ color: {h['text']}; margin: 0 0 10px 0; font-size: 20px; }}
+                p {{ color: {h['muted']}; font-size: 14px; line-height: 1.6; margin: 0; }}
               </style>
             </head>
             <body>
               <div class="box">
-                <div class="badge">📰 Pembaca Berita Interaktif</div>
+                <div class="badge">Pembaca Berita</div>
                 <h2>Pilih Berita untuk Membaca Preview</h2>
-                <p>Klik salah satu judul berita pada daftar di sebelah kiri untuk melihat ringkasan, gambar, dan detail artikel secara instan tanpa perlu menunggu loading browser yang berat.</p>
+                <p>Klik salah satu judul berita pada daftar di sebelah kiri untuk melihat ringkasan, gambar, dan detail artikel secara instan.</p>
               </div>
             </body>
             </html>
@@ -253,8 +280,8 @@ class NewsFeedView(ttk.Frame):
                 self.is_translated = True
                 self._render_article_card(art)
             else:
-                self.translate_btn.configure(text='⏳ Menerjemahkan...', state='disabled')
-                self.status_var.set('⏳ Menerjemahkan ke Bahasa Indonesia...')
+                self.translate_btn.configure(text='Menerjemahkan...', state='disabled')
+                self.status_var.set('Menerjemahkan ke Bahasa Indonesia...')
                 threading.Thread(target=self._async_translate_thread, args=(art,), daemon=True).start()
 
     def _async_translate_thread(self, art: dict):
@@ -268,7 +295,7 @@ class NewsFeedView(ttk.Frame):
 
     def _on_translate_ready(self, art: dict):
         self.is_translated = True
-        self.status_var.set('✅ Selesai diterjemahkan!')
+        self.status_var.set('Selesai diterjemahkan.')
         self._render_article_card(art)
 
     def _render_article_card(self, art: dict):
@@ -279,13 +306,13 @@ class NewsFeedView(ttk.Frame):
         if self.is_translated:
             raw_title = art.get('title_id') or art.get('title', 'Tanpa Judul')
             raw_desc = art.get('desc_id') or art.get('description', '')
-            trans_badge_html = '<span class="badge-trans">🇮🇩 Terjemahan Indonesia</span>'
-            self.translate_btn.configure(text='🇬🇧 Teks Asli', state='normal')
+            trans_badge_html = '<span class="badge-trans">Terjemahan Indonesia</span>'
+            self.translate_btn.configure(text='Teks Asli', state='normal')
         else:
             raw_title = art.get('title', 'Tanpa Judul')
             raw_desc = art.get('description', '')
             trans_badge_html = ''
-            self.translate_btn.configure(text='🇮🇩 Terjemahkan', state='normal')
+            self.translate_btn.configure(text='Terjemahkan', state='normal')
 
         title = html.escape(raw_title)
         source = html.escape(art.get('source', 'Berita'))
@@ -301,6 +328,8 @@ class NewsFeedView(ttk.Frame):
 
         summary_text = desc if desc else "Klik tombol di bawah untuk membaca artikel selengkapnya di situs web resmi."
 
+        t = self._tokens
+        h = t['html']
         browser = self._ensure_browser()
         if browser is not None:
             html_code = f"""
@@ -309,31 +338,31 @@ class NewsFeedView(ttk.Frame):
             <head>
               <meta charset="utf-8">
               <style>
-                body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f4f6f9; color: #2d3748; margin: 0; padding: 16px; }}
-                .card {{ background: #ffffff; border-radius: 10px; padding: 20px; max-width: 740px; margin: 0 auto; box-shadow: 0 4px 14px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }}
+                body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: {h['body_bg']}; color: {h['text']}; margin: 0; padding: 16px; }}
+                .card {{ background: {h['card_bg']}; border-radius: 10px; padding: 20px; max-width: 740px; margin: 0 auto; border: 1px solid {h['border']}; }}
                 .meta {{ margin-bottom: 12px; line-height: 2.2; }}
-                .badge-source {{ display: inline-block; white-space: nowrap !important; background: #ebf8ff; color: #2b6cb0; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: bold; border: 1px solid #bee3f8; margin-right: 8px; margin-bottom: 4px; }}
-                .badge-date {{ display: inline-block; white-space: nowrap !important; background: #f1f5f9; color: #475569; padding: 4px 12px; border-radius: 6px; font-size: 12px; border: 1px solid #cbd5e1; margin-right: 8px; margin-bottom: 4px; }}
-                .badge-trans {{ display: inline-block; white-space: nowrap !important; background: #ecfdf5; color: #065f46; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: bold; border: 1px solid #a7f3d0; margin-right: 8px; margin-bottom: 4px; }}
-                h1 {{ font-size: 19px; line-height: 1.4; color: #1a202c; margin: 10px 0 14px 0; font-weight: 700; }}
-                .content {{ font-size: 14px; line-height: 1.7; color: #4a5568; margin: 14px 0 20px 0; white-space: pre-line; }}
-                .actions {{ text-align: center; padding-top: 14px; border-top: 1px solid #edf2f7; }}
-                .btn {{ display: inline-block; white-space: nowrap !important; background: #1976d2; color: #ffffff !important; padding: 6px 16px; border-radius: 6px; text-decoration: none; font-size: 13px; font-weight: 600; box-shadow: 0 2px 4px rgba(25,118,210,0.25); }}
-                .btn:hover {{ background: #1565c0; }}
+                .badge-source {{ display: inline-block; white-space: nowrap !important; background: {h['badge_bg']}; color: {h['badge_fg']}; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: bold; border: 1px solid {h['border']}; margin-right: 8px; margin-bottom: 4px; }}
+                .badge-date {{ display: inline-block; white-space: nowrap !important; background: {h['badge_neutral_bg']}; color: {h['badge_neutral_fg']}; padding: 4px 12px; border-radius: 6px; font-size: 12px; border: 1px solid {h['border']}; margin-right: 8px; margin-bottom: 4px; }}
+                .badge-trans {{ display: inline-block; white-space: nowrap !important; background: {h['badge_success_bg']}; color: {h['badge_success_fg']}; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: bold; border: 1px solid {h['border']}; margin-right: 8px; margin-bottom: 4px; }}
+                h1 {{ font-size: 19px; line-height: 1.4; color: {h['text']}; margin: 10px 0 14px 0; font-weight: 700; }}
+                .content {{ font-size: 14px; line-height: 1.7; color: {h['muted']}; margin: 14px 0 20px 0; white-space: pre-line; }}
+                .actions {{ text-align: center; padding-top: 14px; border-top: 1px solid {h['border']}; }}
+                .btn {{ display: inline-block; white-space: nowrap !important; background: {t['accent']}; color: {t['accent_fg']} !important; padding: 6px 16px; border-radius: 6px; text-decoration: none; font-size: 13px; font-weight: 600; }}
+                .btn:hover {{ background: {t['accent_hover']}; }}
               </style>
             </head>
             <body>
               <div class="card">
                 <div class="meta">
-                  <span class="badge-source">📰 {source}</span>
-                  <span class="badge-date">🕒 {date_fmt}</span>
+                  <span class="badge-source">{source}</span>
+                  <span class="badge-date">{date_fmt}</span>
                   {trans_badge_html}
                 </div>
                 <h1>{title}</h1>
                 {img_html}
                 <div class="content">{summary_text}</div>
                 <div class="actions">
-                  <a href="{link}" class="btn" target="_blank">🌐 Buka Berita di Browser</a>
+                  <a href="{link}" class="btn" target="_blank">Buka Berita di Browser</a>
                 </div>
               </div>
             </body>
@@ -348,14 +377,14 @@ class NewsFeedView(ttk.Frame):
             self.desc_text.delete('1.0', 'end')
             status_trans = " [DITERJEMAHKAN]" if self.is_translated else ""
             text_content = (
-                f"📰 SUMBER : {art.get('source', '')}{status_trans}\n"
-                f"🕒 WAKTU  : {art.get('date_fmt', '')}\n"
-                f"📌 JUDUL  : {raw_title}\n"
+                f"SUMBER : {art.get('source', '')}{status_trans}\n"
+                f"WAKTU  : {art.get('date_fmt', '')}\n"
+                f"JUDUL  : {raw_title}\n"
                 f"{'─'*50}\n\n"
                 f"{raw_desc or 'Tidak ada ringkasan teks.'}\n\n"
                 f"{'─'*50}\n"
-                f"🔗 LINK WEBSITE:\n{art.get('link', '')}\n\n"
-                f"(Klik tombol '🌐 Buka di Browser' di kanan atas untuk membaca halaman penuh)"
+                f"LINK WEBSITE:\n{art.get('link', '')}\n\n"
+                f"(Klik tombol 'Buka di Browser' di kanan atas untuk membaca halaman penuh)"
             )
             self.desc_text.insert('1.0', text_content)
             self.desc_text.configure(state='disabled')
@@ -388,7 +417,7 @@ class NewsFeedView(ttk.Frame):
         self.is_loading = True
         self._loaded_once = True
         self.refresh_btn.configure(state='disabled')
-        self.status_var.set('⏳ Mengunduh berita...')
+        self.status_var.set('Mengunduh berita...')
 
         t = threading.Thread(target=self._fetch_feed_thread, daemon=True)
         t.start()
@@ -494,14 +523,14 @@ class NewsFeedView(ttk.Frame):
         self.refresh_btn.configure(state='normal')
 
         if error_msg:
-            self.status_var.set(f'❌ Gagal: {error_msg}')
+            self.status_var.set(f'Gagal: {error_msg}')
             messagebox.showerror('Gagal Memuat RSS', f'Tidak dapat memuat feed:\n{self.feed_url}\n\nError: {error_msg}')
             return
 
         self.articles = items
         self.filtered_articles = list(items)
         now_str = datetime.datetime.now().strftime('%H:%M')
-        self.status_var.set(f'✅ {len(items)} berita · Diperbarui {now_str}')
+        self.status_var.set(f'{len(items)} berita · Diperbarui {now_str}')
         self._populate_tree()
 
     def _populate_tree(self):
@@ -557,7 +586,7 @@ class NewsFeedView(ttk.Frame):
         self.is_translated = False
         self.ext_browser_btn.configure(state='disabled')
         self.copy_url_btn.configure(state='disabled')
-        self.translate_btn.configure(text='🇮🇩 Terjemahkan', state='disabled')
+        self.translate_btn.configure(text='Terjemahkan', state='disabled')
         if self.browser:
             self._load_placeholder_page()
         elif self.desc_text is not None:
@@ -578,14 +607,14 @@ class NewsFeedView(ttk.Frame):
         if link:
             self.clipboard_clear()
             self.clipboard_append(link)
-            self.status_var.set('📋 Link berita disalin ke clipboard!')
+            self.status_var.set('Link berita disalin ke clipboard.')
 
     def copy_title(self):
         art = self._get_selected_article()
         if art and art.get('title'):
             self.clipboard_clear()
             self.clipboard_append(art['title'])
-            self.status_var.set('📋 Judul berita disalin!')
+            self.status_var.set('Judul berita disalin.')
 
 
 class NewsPanel(ttk.Frame):
@@ -654,16 +683,16 @@ class NewsPanel(ttk.Frame):
         info_frame = ttk.Frame(header)
         info_frame.pack(side='left', fill='x', expand=True)
 
-        ttk.Label(info_frame, text='📰 Pemantau Berita & Feed RSS', font=('Segoe UI', 11, 'bold')).pack(anchor='w')
-        ttk.Label(info_frame, text='Daftar feed RSS tersimpan otomatis dan dimuat kembali saat aplikasi dibuka.', foreground='#777').pack(anchor='w')
+        ttk.Label(info_frame, text='Pemantau Berita & Feed RSS', style='PanelTitle.TLabel').pack(anchor='w')
+        ttk.Label(info_frame, text='Daftar feed RSS tersimpan otomatis dan dimuat kembali saat aplikasi dibuka.', style='Subtitle.TLabel').pack(anchor='w')
 
         btn_box = ttk.Frame(header)
         btn_box.pack(side='right')
 
-        ttk.Button(btn_box, text='+ Tambah Feed RSS', command=self.add_custom_feed_dialog).pack(side='left', padx=3)
-        ttk.Button(btn_box, text='🔄 Segarkan Semua', command=self.refresh_all_tabs).pack(side='left', padx=3)
-        ttk.Button(btn_box, text='🗑️ Tutup Sub-Tab', command=self.close_current_subtab).pack(side='left', padx=3)
-        ttk.Button(btn_box, text='⚙️ Reset Feed Bawaan', command=self.reset_default_feeds).pack(side='left', padx=3)
+        ttk.Button(btn_box, text='+ Tambah Feed', style='Primary.TButton', command=self.add_custom_feed_dialog).pack(side='left', padx=(0, 6))
+        ttk.Button(btn_box, text='Segarkan Semua', style='Secondary.TButton', command=self.refresh_all_tabs).pack(side='left', padx=(0, 6))
+        ttk.Button(btn_box, text='Tutup Sub-Tab', style='Secondary.TButton', command=self.close_current_subtab).pack(side='left', padx=(0, 6))
+        ttk.Button(btn_box, text='Reset Feed', style='Ghost.TButton', command=self.reset_default_feeds).pack(side='left')
 
         # Sub-Notebook untuk Tab-Tab Topik Berita
         self.sub_notebook = ttk.Notebook(self)
@@ -698,6 +727,7 @@ class NewsPanel(ttk.Frame):
         """Dialog modal untuk menambah feed RSS kustom."""
         dlg = tk.Toplevel(self)
         dlg.title('Tambah Feed RSS Baru')
+        dlg.configure(bg=self.app.theme.tokens()['bg'])
         dlg.geometry('540x260')
         dlg.resizable(False, False)
         dlg.transient(self)
@@ -709,8 +739,8 @@ class NewsPanel(ttk.Frame):
         y = self.winfo_rooty() + (self.winfo_height() // 2) - 130
         dlg.geometry(f'+{x}+{y}')
 
-        ttk.Label(dlg, text='➕ Tambah Sub-Tab Feed RSS Baru', font=('Segoe UI', 11, 'bold')).pack(anchor='w', padx=14, pady=(12, 4))
-        ttk.Label(dlg, text='Feed yang ditambahkan akan otomatis disimpan secara permanen:', foreground='#555').pack(anchor='w', padx=14, pady=(0, 8))
+        ttk.Label(dlg, text='Tambah Sub-Tab Feed RSS Baru', style='PanelTitle.TLabel').pack(anchor='w', padx=14, pady=(12, 4))
+        ttk.Label(dlg, text='Feed yang ditambahkan akan otomatis disimpan secara permanen.', style='Subtitle.TLabel').pack(anchor='w', padx=14, pady=(0, 8))
 
         form = ttk.Frame(dlg)
         form.pack(fill='x', padx=14, pady=4)
@@ -718,7 +748,7 @@ class NewsPanel(ttk.Frame):
         ttk.Label(form, text='Nama Sub-Tab:', width=15, anchor='w').grid(row=0, column=0, sticky='w', pady=4)
         title_entry = ttk.Entry(form, width=42)
         title_entry.grid(row=0, column=1, sticky='ew', pady=4)
-        title_entry.insert(0, '🗞️ Berita Kustom')
+        title_entry.insert(0, 'Berita Kustom')
 
         ttk.Label(form, text='URL Feed / Link:', width=15, anchor='w').grid(row=1, column=0, sticky='w', pady=4)
         url_entry = ttk.Entry(form, width=42)
@@ -732,7 +762,7 @@ class NewsPanel(ttk.Frame):
         except Exception:
             pass
 
-        hint_lbl = ttk.Label(dlg, text='💡 Contoh: https://www.antaranews.com/rss/... atau https://feeds.bbci.co.uk/...', foreground='#888')
+        hint_lbl = ttk.Label(dlg, text='Contoh: https://www.antaranews.com/rss/... atau https://feeds.bbci.co.uk/...', style='Muted.TLabel')
         hint_lbl.pack(anchor='w', padx=14, pady=(4, 10))
 
         btn_row = ttk.Frame(dlg)
@@ -752,8 +782,8 @@ class NewsPanel(ttk.Frame):
             self.sub_notebook.select(new_view)
             dlg.destroy()
 
-        ttk.Button(btn_row, text='💾 Simpan & Tambahkan', command=_on_submit).pack(side='right', padx=(6, 0))
-        ttk.Button(btn_row, text='Batal', command=dlg.destroy).pack(side='right')
+        ttk.Button(btn_row, text='Simpan & Tambahkan', style='Primary.TButton', command=_on_submit).pack(side='right', padx=(6, 0))
+        ttk.Button(btn_row, text='Batal', style='Secondary.TButton', command=dlg.destroy).pack(side='right')
 
         title_entry.focus_set()
 

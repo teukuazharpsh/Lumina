@@ -5,16 +5,29 @@ import datetime
 
 import tkinter as tk
 
+from .theme import LIGHT
+
 
 class CalendarDialog(tk.Toplevel):
     """Dialog popup kalender interaktif untuk memilih tanggal deadline."""
     def __init__(self, parent, target_var: tk.StringVar, initial_date: str = ''):
         super().__init__(parent)
         self.target_var = target_var
-        self.title("📅 Pilih Tanggal Deadline")
+        self.title('Pilih Tanggal Deadline')
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
+
+        # Ambil token tema dari parent terdekat (fallback LIGHT)
+        self._t = LIGHT
+        w = parent
+        while w is not None:
+            tok = getattr(w, '_tokens', None)
+            if isinstance(tok, dict) and 'accent' in tok:
+                self._t = tok
+                break
+            w = getattr(w, 'master', None)
+        self.configure(bg=self._t['bg'])
 
         today = datetime.date.today()
         self.curr_year = today.year
@@ -56,50 +69,70 @@ class CalendarDialog(tk.Toplevel):
         except Exception:
             pass
 
+    def _btn(self, parent, text, command, primary=False, danger=False, width=None, **kw):
+        t = self._t
+        if primary:
+            bg, fg, active_bg = t['accent'], t['accent_fg'], t['accent_hover']
+        elif danger:
+            bg, fg, active_bg = t['surface'], t['danger'], t['danger_bg']
+        else:
+            bg, fg, active_bg = t['surface_alt'], t['text'], t['accent_soft']
+        btn = tk.Button(
+            parent, text=text, command=command,
+            bg=bg, fg=fg, activebackground=active_bg, activeforeground=fg,
+            relief='flat', bd=0, highlightthickness=0,
+            font=('Segoe UI', 9, 'bold' if primary else 'normal'),
+            padx=10, pady=4, cursor='hand2',
+        )
+        if width is not None:
+            btn.configure(width=width)
+        return btn
+
     def _build_ui(self):
-        self.configure(bg='#f0f2f5')
+        t = self._t
 
         # Header Navigator Bulan & Tahun
-        header = tk.Frame(self, bg='#1e293b', padx=8, pady=8)
+        header = tk.Frame(self, bg=t['surface'], padx=10, pady=10)
         header.pack(fill='x')
 
-        btn_style = {'bg': '#334155', 'fg': '#ffffff', 'activebackground': '#0284c7', 'activeforeground': '#ffffff',
-                     'relief': 'flat', 'font': ('Segoe UI', 9, 'bold'), 'padx': 6, 'pady': 2, 'cursor': 'hand2'}
+        self._btn(header, '<', self._prev_month, width=3).pack(side='left', padx=2)
+        self._btn(header, '<<', self._prev_year, width=3).pack(side='left', padx=2)
 
-        tk.Button(header, text='«', command=self._prev_year, **btn_style).pack(side='left', padx=2)
-        tk.Button(header, text='‹', command=self._prev_month, **btn_style).pack(side='left', padx=2)
+        self.lbl_month_year = tk.Label(
+            header, text='', bg=t['surface'], fg=t['text'],
+            font=('Segoe UI', 12, 'bold'))
+        self.lbl_month_year.pack(side='left', expand=True, fill='x', padx=6)
 
-        self.lbl_month_year = tk.Label(header, text='', bg='#1e293b', fg='#f8fafc', font=('Segoe UI', 11, 'bold'))
-        self.lbl_month_year.pack(side='left', expand=True, fill='x', padx=4)
-
-        tk.Button(header, text='›', command=self._next_month, **btn_style).pack(side='right', padx=2)
-        tk.Button(header, text='»', command=self._next_year, **btn_style).pack(side='right', padx=2)
+        self._btn(header, '>>', self._next_year, width=3).pack(side='right', padx=2)
+        self._btn(header, '>', self._next_month, width=3).pack(side='right', padx=2)
 
         # Header Nama Hari
-        days_header = tk.Frame(self, bg='#e2e8f0', padx=6, pady=4)
+        days_header = tk.Frame(self, bg=t['surface'], padx=8, pady=4)
         days_header.pack(fill='x')
 
         day_names = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min']
         for i, dname in enumerate(day_names):
-            fg = '#dc2626' if i == 6 else ('#d97706' if i == 5 else '#334155')
-            lbl = tk.Label(days_header, text=dname, width=4, font=('Segoe UI', 9, 'bold'), bg='#e2e8f0', fg=fg)
+            fg = t['danger'] if i == 6 else (t['text_secondary'] if i == 5 else t['text_muted'])
+            lbl = tk.Label(days_header, text=dname, width=4,
+                           font=('Segoe UI', 9, 'bold'), bg=t['surface'], fg=fg)
             lbl.grid(row=0, column=i, padx=3, pady=2)
 
         # Grid Tanggal
-        self.grid_frame = tk.Frame(self, bg='#ffffff', padx=6, pady=6)
-        self.grid_frame.pack(fill='both', expand=True)
+        self.grid_frame = tk.Frame(
+            self, bg=t['surface'], padx=8, pady=8,
+            highlightbackground=t['border'], highlightthickness=1)
+        self.grid_frame.pack(fill='both', expand=True, padx=10, pady=(0, 6))
 
         # Bottom Shortcut Buttons
-        btm = tk.Frame(self, bg='#f1f5f9', padx=8, pady=8)
+        btm = tk.Frame(self, bg=t['bg'], padx=10, pady=8)
         btm.pack(fill='x')
 
-        quick_style = {'font': ('Segoe UI', 8), 'padx': 4, 'pady': 2, 'cursor': 'hand2'}
-        tk.Button(btm, text='Hari Ini', command=lambda: self._select_offset(0), **quick_style).pack(side='left', padx=2)
-        tk.Button(btm, text='Besok', command=lambda: self._select_offset(1), **quick_style).pack(side='left', padx=2)
-        tk.Button(btm, text='+3 Hr', command=lambda: self._select_offset(3), **quick_style).pack(side='left', padx=2)
-        tk.Button(btm, text='+7 Hr', command=lambda: self._select_offset(7), **quick_style).pack(side='left', padx=2)
-        tk.Button(btm, text='+14 Hr', command=lambda: self._select_offset(14), **quick_style).pack(side='left', padx=2)
-        tk.Button(btm, text='Tutup', command=self.destroy, bg='#e2e8f0', **quick_style).pack(side='right', padx=2)
+        self._btn(btm, 'Hari Ini', lambda: self._select_offset(0)).pack(side='left', padx=2)
+        self._btn(btm, 'Besok', lambda: self._select_offset(1)).pack(side='left', padx=2)
+        self._btn(btm, '+3 Hari', lambda: self._select_offset(3)).pack(side='left', padx=2)
+        self._btn(btm, '+7 Hari', lambda: self._select_offset(7)).pack(side='left', padx=2)
+        self._btn(btm, '+14 Hari', lambda: self._select_offset(14)).pack(side='left', padx=2)
+        self._btn(btm, 'Tutup', self.destroy).pack(side='right', padx=2)
 
     def _prev_month(self):
         if self.curr_month == 1:
@@ -134,6 +167,7 @@ class CalendarDialog(tk.Toplevel):
         self.destroy()
 
     def _render_calendar(self):
+        t = self._t
         for widget in self.grid_frame.winfo_children():
             widget.destroy()
 
@@ -146,35 +180,32 @@ class CalendarDialog(tk.Toplevel):
         for r, week in enumerate(cal):
             for c, day in enumerate(week):
                 if day == 0:
-                    lbl = tk.Label(self.grid_frame, text='', width=4, height=1, bg='#ffffff')
+                    lbl = tk.Label(self.grid_frame, text='', width=4, height=1, bg=t['surface'])
                     lbl.grid(row=r, column=c, padx=3, pady=2)
                 else:
                     is_today = (day == today.day and self.curr_month == today.month and self.curr_year == today.year)
-                    is_selected = (day == self.selected_day and hasattr(self, 'selected_day') and self.selected_day > 0)
+                    is_selected = (day == self.selected_day and self.selected_day > 0)
 
                     if is_selected:
-                        bg_col = '#0284c7'
-                        fg_col = '#ffffff'
-                        relief_style = 'solid'
+                        bg_col, fg_col = t['accent'], t['accent_fg']
                     elif is_today:
-                        bg_col = '#e0f2fe'
-                        fg_col = '#0369a1'
-                        relief_style = 'groove'
+                        bg_col, fg_col = t['accent_soft'], t['accent']
                     else:
-                        bg_col = '#f8fafc'
-                        fg_col = '#dc2626' if c == 6 else ('#d97706' if c == 5 else '#1e293b')
-                        relief_style = 'flat'
+                        bg_col = t['surface']
+                        fg_col = t['danger'] if c == 6 else (t['text_secondary'] if c == 5 else t['text'])
 
                     btn = tk.Button(
                         self.grid_frame,
                         text=str(day),
                         width=4,
-                        relief=relief_style,
+                        relief='flat',
+                        bd=0,
+                        highlightthickness=0,
                         bg=bg_col,
                         fg=fg_col,
+                        activebackground=t['accent_soft'],
+                        activeforeground=t['accent'],
                         font=('Segoe UI', 9, 'bold' if (is_today or is_selected) else 'normal'),
-                        activebackground='#0ea5e9',
-                        activeforeground='#ffffff',
                         cursor='hand2',
                         command=lambda d=day: self._apply_date(d, self.curr_month, self.curr_year)
                     )

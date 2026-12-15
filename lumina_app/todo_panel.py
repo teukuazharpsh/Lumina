@@ -18,6 +18,7 @@ from .constants import (
     TODO_CHAT_ID,
 )
 from .calendar_dialog import CalendarDialog
+from .theme import style_text, style_menu
 
 
 class ToDoListPanel(ttk.Frame):
@@ -32,8 +33,23 @@ class ToDoListPanel(ttk.Frame):
         self.app = app
         self.todo_items = []
         self.is_busy = False
+        self._tokens = self.app.theme.tokens()
         self._build_ui()
+        try:
+            self.app.theme.register(self._apply_theme)
+        except Exception:
+            pass
         self.after(800, self.refresh_from_sheet)
+
+    def _apply_theme(self, t):
+        self._tokens = t
+        style_text(self.input_detail_text, t, bg_key='surface')
+        style_text(self.detail_content, t, bg_key='surface_alt')
+        try:
+            self.tree.tag_configure('done', foreground=t['text_muted'])
+            self.tree.tag_configure('overdue', foreground=t['danger'])
+        except Exception:
+            pass
 
     def _build_ui(self):
         # Header
@@ -42,9 +58,8 @@ class ToDoListPanel(ttk.Frame):
 
         title_box = ttk.Frame(header)
         title_box.pack(side='left', fill='x', expand=True)
-        ttk.Label(title_box, text='✅ To Do List - Kelola Tugas Harian', font=('Segoe UI', 12, 'bold')).pack(anchor='w')
-        ttk.Label(title_box, text='Data tersinkronisasi dengan Google Spreadsheet. Klik item untuk lihat detail, klik 2x untuk toggle status.', foreground='#666').pack(anchor='w')
-        ttk.Label(header, text='© Azhar X Antigravity 2026', font=('Segoe UI', 8), foreground='#888').pack(side='right', anchor='se', pady=(0, 2))
+        ttk.Label(title_box, text='To Do List', style='PanelTitle.TLabel').pack(anchor='w')
+        ttk.Label(title_box, text='Tersinkronisasi dengan Google Spreadsheet. Klik item untuk melihat detail, klik 2x untuk mengubah status.', style='Subtitle.TLabel').pack(anchor='w')
 
         # Main PanedWindow
         paned = ttk.PanedWindow(self, orient='horizontal')
@@ -57,7 +72,7 @@ class ToDoListPanel(ttk.Frame):
         paned.add(left_frame, weight=3)
 
         # ---- Form Input ----
-        form_frame = ttk.LabelFrame(left_frame, text=' ➕ Tambah Item Baru ')
+        form_frame = ttk.LabelFrame(left_frame, text='Tambah Item Baru')
         form_frame.pack(fill='x', padx=4, pady=(0, 6))
 
         form_pad = {'padx': 10, 'pady': 4}
@@ -74,7 +89,7 @@ class ToDoListPanel(ttk.Frame):
         detail_input_row = ttk.Frame(form_frame)
         detail_input_row.pack(fill='x', **form_pad)
         ttk.Label(detail_input_row, text='Detail:', width=10, anchor='nw').pack(side='left', anchor='nw')
-        self.input_detail_text = tk.Text(detail_input_row, wrap='word', font=('Segoe UI', 9), height=3, relief='solid', borderwidth=1, bg='#ffffff')
+        self.input_detail_text = tk.Text(detail_input_row, wrap='word', font=('Segoe UI', 9), height=3)
         self.input_detail_text.pack(side='left', fill='x', expand=True)
 
         # Kategori + Prioritas
@@ -95,39 +110,39 @@ class ToDoListPanel(ttk.Frame):
         self.deadline_entry = ttk.Entry(dl_row, textvariable=self.deadline_var, width=13)
         self.deadline_entry.pack(side='left', padx=(0, 4))
         self.deadline_entry.bind('<Double-Button-1>', lambda e: self.open_calendar())
-        ttk.Button(dl_row, text='📅 Kalender', command=self.open_calendar).pack(side='left', padx=(0, 4))
-        ttk.Button(dl_row, text='Besok', command=lambda: self._set_deadline_offset(1)).pack(side='left', padx=2)
-        ttk.Button(dl_row, text='+3 Hari', command=lambda: self._set_deadline_offset(3)).pack(side='left', padx=2)
-        ttk.Button(dl_row, text='+7 Hari', command=lambda: self._set_deadline_offset(7)).pack(side='left', padx=2)
-        ttk.Button(dl_row, text='Kosongkan', command=lambda: self.deadline_var.set('')).pack(side='left', padx=2)
+        ttk.Button(dl_row, text='Kalender', style='Secondary.TButton', command=self.open_calendar).pack(side='left', padx=(0, 4))
+        ttk.Button(dl_row, text='Besok', style='Ghost.TButton', command=lambda: self._set_deadline_offset(1)).pack(side='left', padx=2)
+        ttk.Button(dl_row, text='+3 Hari', style='Ghost.TButton', command=lambda: self._set_deadline_offset(3)).pack(side='left', padx=2)
+        ttk.Button(dl_row, text='+7 Hari', style='Ghost.TButton', command=lambda: self._set_deadline_offset(7)).pack(side='left', padx=2)
+        ttk.Button(dl_row, text='Kosongkan', style='Ghost.TButton', command=lambda: self.deadline_var.set('')).pack(side='left', padx=2)
 
         # Buttons
         btn_row = ttk.Frame(form_frame)
         btn_row.pack(fill='x', padx=10, pady=(4, 8))
-        ttk.Button(btn_row, text='🚀 Tambah Item', command=self.add_todo_item).pack(side='left', padx=(0, 6))
-        ttk.Button(btn_row, text='🗑️ Reset Form', command=self.reset_form).pack(side='left')
+        ttk.Button(btn_row, text='Tambah Item', style='Primary.TButton', command=self.add_todo_item).pack(side='left', padx=(0, 6))
+        ttk.Button(btn_row, text='Reset Form', style='Secondary.TButton', command=self.reset_form).pack(side='left')
         self.form_status_var = tk.StringVar(value='')
-        ttk.Label(btn_row, textvariable=self.form_status_var, foreground='#555', font=('Segoe UI', 8)).pack(side='left', padx=(10, 0), fill='x', expand=True)
+        ttk.Label(btn_row, textvariable=self.form_status_var, style='StatusMuted.TLabel').pack(side='left', padx=(10, 0), fill='x', expand=True)
 
         # ---- Treeview Daftar ----
-        tree_frame = ttk.LabelFrame(left_frame, text=' 📋 Daftar To Do ')
+        tree_frame = ttk.LabelFrame(left_frame, text='Daftar To Do')
         tree_frame.pack(fill='both', expand=True, padx=4, pady=(0, 6))
 
         tree_cols = ('status', 'id', 'judul', 'deadline', 'kategori', 'prioritas')
         self.tree = ttk.Treeview(tree_frame, columns=tree_cols, show='headings', selectmode='browse', height=8)
-        self.tree.heading('status', text='✓')
+        self.tree.heading('status', text='Status')
         self.tree.heading('id', text='ID')
         self.tree.heading('judul', text='Judul')
-        self.tree.heading('deadline', text='⏰ Deadline')
+        self.tree.heading('deadline', text='Deadline')
         self.tree.heading('kategori', text='Kategori')
-        self.tree.heading('prioritas', text='🏷️')
+        self.tree.heading('prioritas', text='Prioritas')
 
-        self.tree.column('status', width=30, anchor='center', minwidth=30)
+        self.tree.column('status', width=50, anchor='center', minwidth=50)
         self.tree.column('id', width=35, anchor='center', minwidth=35)
         self.tree.column('judul', width=220, anchor='w', minwidth=100)
-        self.tree.column('deadline', width=90, anchor='center', minwidth=70)
-        self.tree.column('kategori', width=75, anchor='center', minwidth=60)
-        self.tree.column('prioritas', width=35, anchor='center', minwidth=35)
+        self.tree.column('deadline', width=100, anchor='center', minwidth=70)
+        self.tree.column('kategori', width=85, anchor='center', minwidth=60)
+        self.tree.column('prioritas', width=65, anchor='center', minwidth=55)
 
         tree_scroll = ttk.Scrollbar(tree_frame, orient='vertical', command=self.tree.yview)
         self.tree.configure(yscrollcommand=tree_scroll.set)
@@ -135,27 +150,28 @@ class ToDoListPanel(ttk.Frame):
         tree_scroll.pack(side='right', fill='y', padx=(0, 4), pady=4)
 
         # Treeview tag untuk item selesai dan lewat deadline
-        self.tree.tag_configure('done', foreground='#999999')
-        self.tree.tag_configure('overdue', foreground='#dc2626')
+        t = self._tokens
+        self.tree.tag_configure('done', foreground=t['text_muted'])
+        self.tree.tag_configure('overdue', foreground=t['danger'])
 
         # Bind events
         self.tree.bind('<<TreeviewSelect>>', self._on_tree_select)
         self.tree.bind('<Double-1>', self._on_tree_double_click)
         self.tree.bind('<Button-3>', self._on_tree_right_click)
 
-        ttk.Label(tree_frame, text='Klik = lihat detail · Klik 2x = toggle status · Klik kanan = menu', foreground='#888', font=('Segoe UI', 7)).pack(anchor='w', padx=6, pady=(0, 4))
+        ttk.Label(tree_frame, text='Klik = lihat detail · Klik 2x = ubah status · Klik kanan = menu', style='Muted.TLabel').pack(anchor='w', padx=6, pady=(0, 4))
 
         # ---- Detail Preview Panel ----
-        self.detail_frame = ttk.LabelFrame(left_frame, text=' 📄 Detail Kegiatan ')
+        self.detail_frame = ttk.LabelFrame(left_frame, text='Detail Kegiatan')
         self.detail_frame.pack(fill='x', padx=4, pady=(0, 4))
 
         self.detail_info_var = tk.StringVar(value='Klik pada item di daftar untuk melihat detail...')
-        self.detail_info_lbl = ttk.Label(self.detail_frame, textvariable=self.detail_info_var, font=('Segoe UI', 9), foreground='#334155', wraplength=500, justify='left')
+        self.detail_info_lbl = ttk.Label(self.detail_frame, textvariable=self.detail_info_var, style='TLabel', wraplength=500, justify='left')
         self.detail_info_lbl.pack(fill='x', padx=10, pady=(6, 2))
 
         detail_scroll = ttk.Scrollbar(self.detail_frame, orient='vertical')
         detail_scroll.pack(side='right', fill='y', padx=(0, 4), pady=(2, 8))
-        self.detail_content = tk.Text(self.detail_frame, wrap='word', font=('Consolas', 9), height=4, bg='#f8f9fa', fg='#1e293b', relief='solid', borderwidth=1, state='disabled', yscrollcommand=detail_scroll.set)
+        self.detail_content = tk.Text(self.detail_frame, wrap='word', font=('Consolas', 9), height=4, state='disabled', yscrollcommand=detail_scroll.set)
         detail_scroll.config(command=self.detail_content.yview)
         self.detail_content.pack(fill='x', padx=(10, 0), pady=(2, 8))
 
@@ -166,13 +182,13 @@ class ToDoListPanel(ttk.Frame):
         paned.add(right_frame, weight=1)
 
         # ---- Statistik ----
-        stats_box = ttk.LabelFrame(right_frame, text=' 📊 Statistik ')
+        stats_box = ttk.LabelFrame(right_frame, text='Statistik')
         stats_box.pack(fill='x', padx=4, pady=(0, 6))
         self.stats_var = tk.StringVar(value='Memuat data...')
-        ttk.Label(stats_box, textvariable=self.stats_var, font=('Segoe UI', 9), foreground='#334155', justify='left').pack(padx=10, pady=8, anchor='w')
+        ttk.Label(stats_box, textvariable=self.stats_var, style='TLabel', justify='left').pack(padx=10, pady=8, anchor='w')
 
         # ---- Filter ----
-        filter_box = ttk.LabelFrame(right_frame, text=' 🔍 Filter ')
+        filter_box = ttk.LabelFrame(right_frame, text='Filter')
         filter_box.pack(fill='x', padx=4, pady=(0, 6))
 
         filter_pad = {'padx': 10, 'pady': 2}
@@ -192,14 +208,14 @@ class ToDoListPanel(ttk.Frame):
         self.filter_prioritas_var.trace_add('write', lambda *a: self._populate_treeview())
 
         # ---- Aksi Cepat ----
-        action_box = ttk.LabelFrame(right_frame, text=' ⚙️ Aksi Cepat ')
+        action_box = ttk.LabelFrame(right_frame, text='Aksi Cepat')
         action_box.pack(fill='x', padx=4, pady=(0, 6))
 
         action_pad = {'fill': 'x', 'padx': 10, 'pady': 3}
-        ttk.Button(action_box, text='🔄 Refresh dari Sheet', command=self.refresh_from_sheet).pack(**action_pad)
-        ttk.Button(action_box, text='✅ Centang Semua', command=self.mark_all_done).pack(**action_pad)
-        ttk.Button(action_box, text='🗑️ Hapus Selesai', command=self.delete_completed).pack(**action_pad)
-        ttk.Button(action_box, text='📊 Buka Spreadsheet', command=self.open_spreadsheet).pack(**action_pad)
+        ttk.Button(action_box, text='Refresh dari Sheet', style='Secondary.TButton', command=self.refresh_from_sheet).pack(**action_pad)
+        ttk.Button(action_box, text='Centang Semua', style='Secondary.TButton', command=self.mark_all_done).pack(**action_pad)
+        ttk.Button(action_box, text='Hapus Selesai', style='Danger.TButton', command=self.delete_completed).pack(**action_pad)
+        ttk.Button(action_box, text='Buka Spreadsheet', style='Secondary.TButton', command=self.open_spreadsheet).pack(**action_pad)
 
     def open_calendar(self):
         CalendarDialog(self, self.deadline_var, self.deadline_var.get())
@@ -217,7 +233,7 @@ class ToDoListPanel(ttk.Frame):
         if self.is_busy:
             return
         self.is_busy = True
-        self.form_status_var.set('🔄 Memuat data dari Spreadsheet...')
+        self.form_status_var.set('Memuat data dari Spreadsheet...')
         threading.Thread(target=self._fetch_csv_thread, daemon=True).start()
 
     def _fetch_csv_thread(self):
@@ -273,12 +289,12 @@ class ToDoListPanel(ttk.Frame):
     def _on_csv_loaded(self, items, error):
         self.is_busy = False
         if error:
-            self.form_status_var.set(f'❌ Gagal memuat: {error[:80]}')
+            self.form_status_var.set(f'Gagal memuat: {error[:80]}')
             return
         self.todo_items = items
         self._populate_treeview()
         self._update_stats()
-        self.form_status_var.set(f'✅ {len(items)} item dimuat dari Spreadsheet.')
+        self.form_status_var.set(f'{len(items)} item dimuat dari Spreadsheet.')
 
     # ==========================================
     # TREEVIEW: Populasi & Filter
@@ -422,46 +438,53 @@ class ToDoListPanel(ttk.Frame):
 
         menu = tk.Menu(self, tearoff=0)
         if str(target['status']) == '1':
-            menu.add_command(label='⬜ Tandai Belum Selesai', command=lambda: self._send_todo_command(f"/donetodo {item_id},0", f"Status ID {item_id} → Belum"))
+            menu.add_command(label='Tandai Belum Selesai', command=lambda: self._send_todo_command(f"/donetodo {item_id},0", f"Status ID {item_id} → Belum"))
         else:
-            menu.add_command(label='✅ Tandai Selesai', command=lambda: self._send_todo_command(f"/donetodo {item_id},1", f"Status ID {item_id} → Selesai"))
+            menu.add_command(label='Tandai Selesai', command=lambda: self._send_todo_command(f"/donetodo {item_id},1", f"Status ID {item_id} → Selesai"))
         menu.add_separator()
-        menu.add_command(label='✏️ Edit Judul, Detail & Deadline', command=lambda: self._edit_item_dialog(target))
+        menu.add_command(label='Edit Judul, Detail & Deadline', command=lambda: self._edit_item_dialog(target))
         menu.add_separator()
 
         pri_menu = tk.Menu(menu, tearoff=0)
         for p in self.PRIORITIES:
             icon = self.PRIORITY_ICONS[p]
             pri_menu.add_command(label=f'{icon} {p}', command=lambda p=p: self._send_todo_command(f"/editpritodo {item_id},{p}", f"Prioritas ID {item_id} → {p}"))
-        menu.add_cascade(label='🔄 Ubah Prioritas', menu=pri_menu)
+        menu.add_cascade(label='Ubah Prioritas', menu=pri_menu)
 
         menu.add_separator()
-        menu.add_command(label='🗑️ Hapus Item', command=lambda: self._confirm_delete(item_id, target['judul']))
+        menu.add_command(label='Hapus Item', command=lambda: self._confirm_delete(item_id, target['judul']))
+        t = self._tokens
+        style_menu(menu, t)
+        style_menu(pri_menu, t)
         menu.tk_popup(event.x_root, event.y_root)
 
     def _edit_item_dialog(self, item):
+        t = self._tokens
         dialog = tk.Toplevel(self)
-        dialog.title('✏️ Edit Item To-Do')
+        dialog.title('Edit Item To-Do')
+        dialog.configure(bg=t['bg'])
+        dialog._tokens = t
         dialog.resizable(True, True)
         dialog.transient(self)
         dialog.grab_set()
 
-        ttk.Label(dialog, text='Judul:', font=('Segoe UI', 9, 'bold')).pack(anchor='w', padx=12, pady=(10, 2))
+        ttk.Label(dialog, text='Judul', style='Section.TLabel').pack(anchor='w', padx=12, pady=(10, 2))
         judul_var = tk.StringVar(value=item['judul'])
         judul_entry = ttk.Entry(dialog, textvariable=judul_var, width=55)
         judul_entry.pack(fill='x', padx=12, pady=(0, 6))
 
-        ttk.Label(dialog, text='Deadline (Tgl):', font=('Segoe UI', 9, 'bold')).pack(anchor='w', padx=12, pady=(4, 2))
+        ttk.Label(dialog, text='Deadline (Tanggal)', style='Section.TLabel').pack(anchor='w', padx=12, pady=(4, 2))
         dl_frame = ttk.Frame(dialog)
         dl_frame.pack(fill='x', padx=12, pady=(0, 6))
         edit_dl_var = tk.StringVar(value=item.get('deadline', '') if item.get('deadline') != '-' else '')
         ttk.Entry(dl_frame, textvariable=edit_dl_var, width=15).pack(side='left', padx=(0, 6))
-        ttk.Button(dl_frame, text='📅 Kalender', command=lambda: CalendarDialog(dialog, edit_dl_var, edit_dl_var.get())).pack(side='left', padx=(0, 4))
-        ttk.Button(dl_frame, text='Kosongkan', command=lambda: edit_dl_var.set('')).pack(side='left')
+        ttk.Button(dl_frame, text='Kalender', style='Secondary.TButton', command=lambda: CalendarDialog(dialog, edit_dl_var, edit_dl_var.get())).pack(side='left', padx=(0, 4))
+        ttk.Button(dl_frame, text='Kosongkan', style='Ghost.TButton', command=lambda: edit_dl_var.set('')).pack(side='left')
 
-        ttk.Label(dialog, text='Detail/Keterangan:', font=('Segoe UI', 9, 'bold')).pack(anchor='w', padx=12, pady=(4, 2))
-        detail_txt = tk.Text(dialog, wrap='word', font=('Segoe UI', 9), height=6, width=55, relief='solid', borderwidth=1)
+        ttk.Label(dialog, text='Detail / Keterangan', style='Section.TLabel').pack(anchor='w', padx=12, pady=(4, 2))
+        detail_txt = tk.Text(dialog, wrap='word', font=('Segoe UI', 9), height=6, width=55)
         detail_txt.pack(fill='both', expand=True, padx=12, pady=(0, 6))
+        style_text(detail_txt, t, bg_key='surface')
         detail_txt.insert('1.0', item.get('detail', ''))
 
         def on_save():
@@ -478,8 +501,8 @@ class ToDoListPanel(ttk.Frame):
 
         btn_row = ttk.Frame(dialog)
         btn_row.pack(fill='x', padx=12, pady=(4, 12))
-        ttk.Button(btn_row, text='💾 Simpan Perubahan', command=on_save).pack(side='left', padx=(0, 6))
-        ttk.Button(btn_row, text='Batal', command=dialog.destroy).pack(side='left')
+        ttk.Button(btn_row, text='Simpan Perubahan', style='Primary.TButton', command=on_save).pack(side='left', padx=(0, 6))
+        ttk.Button(btn_row, text='Batal', style='Secondary.TButton', command=dialog.destroy).pack(side='left')
 
         dialog.update_idletasks()
         try:
@@ -551,7 +574,7 @@ class ToDoListPanel(ttk.Frame):
         if self.is_busy:
             return
         self.is_busy = True
-        self.form_status_var.set(f'⏳ {summary}...')
+        self.form_status_var.set(f'{summary}...')
         threading.Thread(target=self._send_thread, args=(cmd, summary), daemon=True).start()
 
     def _send_thread(self, cmd_text: str, summary: str):
@@ -609,9 +632,9 @@ class ToDoListPanel(ttk.Frame):
     def _on_send_done(self, success, err_msg, summary, reply):
         self.is_busy = False
         if success:
-            self.form_status_var.set(f'✅ {summary} — berhasil!')
+            self.form_status_var.set(f'{summary} — berhasil.')
             # Auto-refresh setelah operasi berhasil
             self.after(600, self.refresh_from_sheet)
         else:
-            self.form_status_var.set(f'❌ Gagal: {err_msg[:60]}')
+            self.form_status_var.set(f'Gagal: {err_msg[:60]}')
             messagebox.showerror('Gagal', f'Terjadi kesalahan:\n{err_msg}', parent=self)
