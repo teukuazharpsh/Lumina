@@ -397,7 +397,7 @@ class NewsFeedView(ttk.Frame):
         items_result = []
         error_msg = None
         try:
-            ua = 'windows:com.pintara.newsreader:v1.0 (by /u/pintara_app)' if 'reddit.com' in self.feed_url else 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+            ua = 'windows:com.lumina.newsreader:v1.0 (by /u/lumina_app)' if 'reddit.com' in self.feed_url else 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
             req = urllib.request.Request(
                 self.feed_url,
                 headers={

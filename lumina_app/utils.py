@@ -1,4 +1,4 @@
-"""Helper umum aplikasi Pintara (Lumina)."""
+"""Helper umum aplikasi Lumina."""
 
 import os
 import re
@@ -33,7 +33,7 @@ def open_with_default_app(path: str):
 def get_persistent_dir() -> Path:
     """Direktori persisten untuk file milik aplikasi (token.json, news_feeds.json, dll.).
     - Mode .exe (frozen): folder tempat .exe berada.
-    - Mode .py: folder root proyek (satu tingkat di atas package `pintara/`)."""
+    - Mode .py: folder root proyek (satu tingkat di atas package `lumina_app/`)."""
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent

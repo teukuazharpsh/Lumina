@@ -1,4 +1,4 @@
-"""Konstanta & konfigurasi aplikasi Pintara (Lumina)."""
+"""Konstanta & konfigurasi aplikasi Lumina."""
 
 # ============================================================
 # Umum

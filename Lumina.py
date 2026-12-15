@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-Pintara (Lumina) — Entry point aplikasi.
+Lumina — Entry point aplikasi.
 
-Kode aplikasi sudah dipecah menjadi package `pintara/`:
+Kode aplikasi sudah dipecah menjadi package `lumina_app/`:
 
-    pintara/constants.py         : konstanta & konfigurasi
-    pintara/utils.py             : helper umum
-    pintara/news_utils.py        : helper RSS / terjemahan
-    pintara/preview_panel.py     : PreviewPanel
-    pintara/folder_panel.py      : FolderPanel
-    pintara/spreadsheet_panel.py : SpreadsheetPanel
-    pintara/drive_panel.py       : DriveUploadPanel
-    pintara/news_panel.py        : NewsPanel + NewsFeedView
-    pintara/calendar_dialog.py   : CalendarDialog
-    pintara/task_note_panel.py   : TaskNotePanel
-    pintara/todo_panel.py        : ToDoListPanel
-    pintara/app.py               : App (jendela utama, lazy tab)
+    lumina_app/constants.py         : konstanta & konfigurasi
+    lumina_app/utils.py             : helper umum
+    lumina_app/news_utils.py        : helper RSS / terjemahan
+    lumina_app/preview_panel.py     : PreviewPanel
+    lumina_app/folder_panel.py      : FolderPanel
+    lumina_app/spreadsheet_panel.py : SpreadsheetPanel
+    lumina_app/drive_panel.py       : DriveUploadPanel
+    lumina_app/news_panel.py        : NewsPanel + NewsFeedView
+    lumina_app/calendar_dialog.py   : CalendarDialog
+    lumina_app/task_note_panel.py   : TaskNotePanel
+    lumina_app/todo_panel.py        : ToDoListPanel
+    lumina_app/app.py               : App (jendela utama, lazy tab)
 
 Jalankan dengan:  python Lumina.py
 Butuh Python 3.8+. Paket opsional:
@@ -35,7 +35,7 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from pintara.app import main  # noqa: E402
+from lumina_app.app import main  # noqa: E402
 
 
 if __name__ == '__main__':

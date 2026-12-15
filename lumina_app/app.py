@@ -1,4 +1,4 @@
-"""Jendela utama aplikasi Pintara dengan lazy tab (panel dibuat saat tab dipilih)."""
+"""Jendela utama aplikasi Lumina dengan lazy tab (panel dibuat saat tab dipilih)."""
 
 import tkinter as tk
 from tkinter import ttk
@@ -17,7 +17,7 @@ from .news_panel import NewsPanel
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('Pintara')
+        self.title('Lumina')
         self.geometry('1280x720')
 
         self._app_icon = None

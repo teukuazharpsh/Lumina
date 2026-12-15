@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-PyInstaller spec untuk Pintara (Lumina) — build mode ONEDIR (disarankan,
+PyInstaller spec untuk Lumina — build mode ONEDIR (disarankan,
 startup cepat karena tidak extract ulang ke %TEMP% setiap kali dibuka).
 
 Cara pakai (dari folder proyek, di venv yang bersih):
@@ -8,16 +8,16 @@ Cara pakai (dari folder proyek, di venv yang bersih):
     pyinstaller --clean --noconfirm Lumina.spec
 
 Profil build lewat environment variable:
-    PINTARA_FULL=1        -> ikut sertakan Pillow + Google API client
+    LUMINA_FULL=1        -> ikut sertakan Pillow + Google API client
                              (preview gambar & upload Drive aktif)
-    PINTARA_TKINTERWEB=1  -> ikut sertakan tkinterweb (preview berita HTML)
+    LUMINA_TKINTERWEB=1  -> ikut sertakan tkinterweb (preview berita HTML)
     (default keduanya 0)  -> build Lite, ukuran paling kecil
 
 Contoh (Windows cmd):
-    set PINTARA_FULL=1
+    set LUMINA_FULL=1
     pyinstaller --clean --noconfirm Lumina.spec
 
-Hasil: dist/Pintara/Pintara.exe (folder onedir).
+Hasil: dist/Lumina/Lumina.exe (folder onedir).
 File credentials.json / token.json TIDAK dibundel — letakkan di samping .exe.
 """
 
@@ -25,8 +25,8 @@ import os
 
 PROJECT_DIR = globals().get('SPECPATH', os.path.abspath('.'))
 
-PINTARA_FULL = os.environ.get('PINTARA_FULL', '0') == '1'
-PINTARA_TKINTERWEB = os.environ.get('PINTARA_TKINTERWEB', '0') == '1'
+LUMINA_FULL = os.environ.get('LUMINA_FULL', '0') == '1'
+LUMINA_TKINTERWEB = os.environ.get('LUMINA_TKINTERWEB', '0') == '1'
 
 # ------------------------------------------------------------
 # Modul yang selalu dibuang untuk memperkecil ukuran
@@ -40,7 +40,7 @@ excludes = [
     'requests',
 ]
 
-if not PINTARA_FULL:
+if not LUMINA_FULL:
     # Build Lite: tanpa preview gambar via Pillow & tanpa upload Google Drive
     excludes += [
         'PIL', 'PIL.ImageTk', 'PIL.ImageGrab',
@@ -49,7 +49,7 @@ if not PINTARA_FULL:
         'google_auth', 'httplib2', 'oauthlib',
     ]
 
-if not PINTARA_TKINTERWEB:
+if not LUMINA_TKINTERWEB:
     # Tanpa tkinterweb: panel Berita memakai fallback Text bawaan Tkinter
     excludes += ['tkinterweb', 'tkinterhtml', 'tkinterweb_tkhtml']
 
@@ -79,7 +79,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='Pintara',
+    name='Lumina',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -100,5 +100,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='Pintara',
+    name='Lumina',
 )

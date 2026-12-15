@@ -3,11 +3,20 @@ name: Build Windows EXE
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
 
 permissions:
   contents: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -45,25 +54,56 @@ jobs:
       - name: Build with PyInstaller
         shell: pwsh
         env:
-          PINTARA_FULL: ${{ matrix.full }}
-          PINTARA_TKINTERWEB: ${{ matrix.tkinterweb }}
+          LUMINA_FULL: ${{ matrix.full }}
+          LUMINA_TKINTERWEB: ${{ matrix.tkinterweb }}
         run: python -m PyInstaller --clean --noconfirm Lumina.spec
 
       - name: Zip artifact
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/Pintara/* -DestinationPath "Pintara-${{ matrix.name }}-windows.zip" -Force
+          Compress-Archive -Path dist/Lumina/* -DestinationPath "Lumina-${{ matrix.name }}-windows.zip" -Force
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pintara-${{ matrix.name }}-windows
-          path: Pintara-${{ matrix.name }}-windows.zip
+          name: Lumina-${{ matrix.name }}-windows
+          path: Lumina-${{ matrix.name }}-windows.zip
           if-no-files-found: error
 
-      - name: Attach to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Determine version and tag
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(grep -oP "__version__\s*=\s*'\K[^']+" lumina_app/__init__.py || echo "0.0.0")
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}"
+          echo "tag=${TAG}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: Pintara-${{ matrix.name }}-windows.zip
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Lumina ${{ steps.meta.outputs.tag }}
+          files: artifacts/*.zip
           fail_on_unmatched_files: true
+          generate_release_notes: true

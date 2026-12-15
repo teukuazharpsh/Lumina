@@ -1,5 +1,5 @@
 """
-Pintara (Lumina) — aplikasi desktop produktivitas berbasis Tkinter.
+Lumina — aplikasi desktop produktivitas berbasis Tkinter.
 
 Package ini berisi modul-modul terpisah yang sebelumnya menyatu di Lumina.py:
 
@@ -18,4 +18,4 @@ Package ini berisi modul-modul terpisah yang sebelumnya menyatu di Lumina.py:
 """
 
 __version__ = '2.0.0'
-__app_name__ = 'Pintara'
+__app_name__ = 'Lumina'

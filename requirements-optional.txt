@@ -1,4 +1,4 @@
-# Pintara (Lumina) — dependensi OPSIONAL
+# Lumina — dependensi OPSIONAL
 # Aplikasi inti (Tkinter) TIDAK membutuhkan paket pihak ketiga.
 # Install hanya yang fitur-nya kamu pakai:
 #

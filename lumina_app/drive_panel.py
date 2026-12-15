@@ -371,7 +371,7 @@ class DriveUploadPanel(ttk.Frame):
                 f'File credentials.json tidak ditemukan.\n\n'
                 f'Pencarian telah memeriksa di:\n{searched_list}\n\n'
                 'Solusi:\n'
-                '1. Letakkan file credentials.json di folder yang sama dengan Pintara.exe, ATAU\n'
+                '1. Letakkan file credentials.json di folder yang sama dengan Lumina.exe, ATAU\n'
                 '2. Build ulang dengan menyertakan credentials: --add-data "credentials.json;."')
 
         creds = None
