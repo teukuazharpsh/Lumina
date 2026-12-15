@@ -1,6 +1,8 @@
 """Panel Pencatat Tugas & Catatan Kuliah (integrasi StudyLog Apps Script & Telegram)."""
 
+import io
 import re
+import csv
 import json
 import ssl
 import datetime
@@ -17,7 +19,7 @@ from .constants import (
     STUDYLOG_CHAT_ID,
 )
 from .calendar_dialog import CalendarDialog
-from .theme import style_text
+from .theme import style_text, style_menu
 
 
 class TaskNotePanel(ttk.Frame):
@@ -27,11 +29,16 @@ class TaskNotePanel(ttk.Frame):
         self.app = app
         self.is_sending = False
         self._tokens = self.app.theme.tokens()
+        self._tugas_items = []
+        self._tugas_board = []
+        self._tugas_loading = False
         self._build_ui()
         try:
             self.app.theme.register(self._apply_theme)
         except Exception:
             pass
+        # Muat daftar tugas dari Spreadsheet setelah panel tampil
+        self.after(400, self.refresh_tugas)
 
     def _apply_theme(self, t):
         self._tokens = t
@@ -188,52 +195,65 @@ class TaskNotePanel(ttk.Frame):
         btn_grid.columnconfigure(0, weight=1)
         btn_grid.columnconfigure(1, weight=1)
 
-        # Update Status Tugas (/donetugas)
-        done_box = ttk.LabelFrame(side_frame, text='Update Status Tugas (/donetugas)')
-        done_box.pack(fill='x', padx=10, pady=(0, 6))
+        # ==========================================
+        # Status & Riwayat Tugas (kolom Sudah / Belum + log aktivitas)
+        # ==========================================
+        board_box = ttk.LabelFrame(side_frame, text='Status & Riwayat Tugas')
+        board_box.pack(fill='both', expand=True, padx=10, pady=(0, 8))
 
-        done_row = ttk.Frame(done_box)
-        done_row.pack(fill='x', padx=6, pady=6)
+        board_toolbar = ttk.Frame(board_box)
+        board_toolbar.pack(fill='x', padx=6, pady=(4, 2))
+        ttk.Label(board_toolbar, text='Klik 2x: Belum → Sudah, Sudah → Belum', style='Muted.TLabel').pack(side='left')
+        self.tugas_status_var = tk.StringVar(value='Memuat...')
+        ttk.Label(board_toolbar, textvariable=self.tugas_status_var, style='StatusMuted.TLabel').pack(side='left', padx=(8, 0))
+        self.refresh_tugas_btn = ttk.Button(
+            board_toolbar, text='Muat Ulang', style='Secondary.TButton',
+            command=self.refresh_tugas)
+        self.refresh_tugas_btn.pack(side='right')
 
-        ttk.Label(done_row, text='ID Tugas:').pack(side='left', padx=(2, 3))
-        self.done_id_var = tk.StringVar()
-        self.done_id_entry = ttk.Entry(done_row, textvariable=self.done_id_var, width=6)
-        self.done_id_entry.pack(side='left', padx=(0, 8))
+        board_frame = ttk.Frame(board_box)
+        board_frame.pack(fill='both', expand=True, padx=6, pady=(2, 4))
 
-        ttk.Label(done_row, text='Status:').pack(side='left', padx=(2, 3))
-        self.done_status_var = tk.StringVar(value='Sudah (1)')
-        self.done_status_cb = ttk.Combobox(
-            done_row,
-            textvariable=self.done_status_var,
-            values=['Sudah (1)', 'Belum (0)'],
-            state='readonly',
-            width=10
+        self.tugas_tree = ttk.Treeview(
+            board_frame,
+            columns=('belum', 'sudah'),
+            show='headings',
+            selectmode='browse',
+            height=6,
         )
-        self.done_status_cb.pack(side='left', padx=(0, 8))
+        self.tugas_tree.heading('belum', text='Belum')
+        self.tugas_tree.heading('sudah', text='Sudah')
+        self.tugas_tree.column('belum', width=165, minwidth=110, anchor='w')
+        self.tugas_tree.column('sudah', width=165, minwidth=110, anchor='w')
 
-        ttk.Button(done_row, text='Kirim Status', style='Primary.TButton', command=self.submit_done_tugas).pack(side='left', fill='x', expand=True, padx=(2, 2))
+        tugas_scroll = ttk.Scrollbar(board_frame, orient='vertical', command=self.tugas_tree.yview)
+        self.tugas_tree.configure(yscrollcommand=tugas_scroll.set)
+        self.tugas_tree.pack(side='left', fill='both', expand=True)
+        tugas_scroll.pack(side='right', fill='y')
 
-        # Log Riwayat
-        log_box = ttk.LabelFrame(side_frame, text='Riwayat Pengiriman & Respon Sesi')
-        log_box.pack(fill='both', expand=True, padx=10, pady=(0, 8))
+        self.tugas_tree.bind('<Double-1>', self._on_tugas_double_click)
+        self.tugas_tree.bind('<Button-3>', self._on_tugas_right_click)
 
-        log_toolbar = ttk.Frame(log_box)
-        log_toolbar.pack(fill='x', padx=6, pady=(4, 2))
-        ttk.Label(log_toolbar, text='Log Aktivitas', style='Muted.TLabel').pack(side='left')
-        ttk.Button(log_toolbar, text='Bersihkan Log', style='Ghost.TButton', command=self.clear_log).pack(side='right')
+        ttk.Separator(board_box, orient='horizontal').pack(fill='x', padx=6, pady=(2, 0))
 
-        log_scroll = ttk.Scrollbar(log_box, orient='vertical')
-        log_scroll.pack(side='right', fill='y')
+        log_toolbar = ttk.Frame(board_box)
+        log_toolbar.pack(fill='x', padx=6, pady=(2, 0))
+        ttk.Label(log_toolbar, text='Riwayat Aktivitas', style='Muted.TLabel').pack(side='left')
+        ttk.Button(log_toolbar, text='Bersihkan', style='Ghost.TButton', command=self.clear_log).pack(side='right')
+
+        log_scroll = ttk.Scrollbar(board_box, orient='vertical')
+        log_scroll.pack(side='right', fill='y', padx=(0, 4), pady=(2, 4))
 
         self.log_text = tk.Text(
-            log_box,
+            board_box,
             wrap='word',
             font=('Consolas', 9),
+            height=4,
             yscrollcommand=log_scroll.set
         )
         log_scroll.config(command=self.log_text.yview)
-        self.log_text.pack(fill='both', expand=True, padx=4, pady=(2, 4))
-        self.log_text.insert('end', 'Riwayat aktivitas dan rekap tugas akan tampil di sini...\n')
+        self.log_text.pack(fill='x', padx=(4, 0), pady=(2, 4))
+        self.log_text.insert('end', 'Riwayat aktivitas dan respon server akan tampil di sini...\n')
         self.log_text.configure(state='disabled')
 
     def open_calendar(self):
@@ -319,26 +339,167 @@ class TaskNotePanel(ttk.Frame):
         t = threading.Thread(target=self._send_command_thread, args=(cmd, summary_desc, True), daemon=True)
         t.start()
 
-    def submit_done_tugas(self):
-        """Kirim perintah update status tugas ke Google Sheets (/donetugas ID, [1/0])."""
+    # ==========================================
+    # DAFTAR TUGAS (kolom Belum / Sudah)
+    # ==========================================
+
+    def refresh_tugas(self):
+        """Muat ulang daftar tugas dari sheet Tugas (background thread)."""
+        if self._tugas_loading:
+            return
+        self._tugas_loading = True
+        self.tugas_status_var.set('Memuat data...')
+        threading.Thread(target=self._fetch_tugas_thread, daemon=True).start()
+
+    def _fetch_tugas_thread(self):
+        url = f"https://docs.google.com/spreadsheets/d/{STUDYLOG_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=Tugas"
+        items = []
+        err = ''
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            try:
+                ctx = ssl._create_unverified_context()
+            except Exception:
+                ctx = None
+            with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
+                content = resp.read().decode('utf-8-sig', errors='ignore')
+            rows = list(csv.reader(io.StringIO(content)))
+            if rows:
+                header = [re.sub(r'\s+', ' ', c).strip().lower() for c in rows[0]]
+
+                def col_idx(*names, default):
+                    for n in names:
+                        if n in header:
+                            return header.index(n)
+                    return default
+
+                i_id = col_idx('id', default=0)
+                i_tgl = col_idx('tanggal', default=1)
+                i_hari = col_idx('hari', default=2)
+                i_mk = col_idx('mata kuliah', default=3)
+                i_jenis = col_idx('praktek / teori', 'praktek/teori', 'jenis', default=4)
+                i_dl = col_idx('deadline', default=5)
+                i_ket = col_idx('keterangan', default=6)
+                i_status = col_idx('status', default=7)
+
+                def cell(row, idx):
+                    return row[idx].strip() if 0 <= idx < len(row) else ''
+
+                for row in rows[1:]:
+                    task_id = cell(row, i_id)
+                    if not task_id:
+                        continue
+                    status = cell(row, i_status)
+                    items.append({
+                        'id': task_id,
+                        'tanggal': cell(row, i_tgl),
+                        'hari': cell(row, i_hari),
+                        'matkul': cell(row, i_mk),
+                        'jenis': cell(row, i_jenis),
+                        'deadline': cell(row, i_dl),
+                        'keterangan': cell(row, i_ket),
+                        'status': '1' if status == '1' else '0',
+                    })
+        except Exception as e:
+            err = str(e)
+
+        try:
+            self.after(0, self._on_tugas_loaded, items, err)
+        except Exception:
+            pass
+
+    def _on_tugas_loaded(self, items, err):
+        self._tugas_loading = False
+        if err:
+            self.tugas_status_var.set('Gagal memuat data tugas')
+            self._append_log(f'Gagal memuat daftar tugas: {err}')
+            return
+        self._tugas_items = items
+        self._populate_tugas_board()
+        belum = sum(1 for i in items if str(i['status']) != '1')
+        sudah = len(items) - belum
+        self.tugas_status_var.set(f'{belum} belum · {sudah} sudah')
+
+    @staticmethod
+    def _format_tugas_cell(item):
+        if not item:
+            return ''
+        matkul = item.get('matkul') or 'Tugas'
+        ket = re.sub(r'\s+', ' ', item.get('keterangan') or '').strip()
+        if len(ket) > 42:
+            ket = ket[:39] + '...'
+        dl = item.get('deadline') or ''
+        text = f"[{item.get('id', '?')}] {matkul}"
+        if ket:
+            text += f" - {ket}"
+        if dl:
+            text += f" ({dl})"
+        return text
+
+    def _populate_tugas_board(self):
+        tree = self.tugas_tree
+        tree.delete(*tree.get_children())
+        belum = [i for i in self._tugas_items if str(i['status']) != '1']
+        sudah = [i for i in self._tugas_items if str(i['status']) == '1']
+        self._tugas_board = []
+        total_rows = max(len(belum), len(sudah))
+        for idx in range(total_rows):
+            b_item = belum[idx] if idx < len(belum) else None
+            s_item = sudah[idx] if idx < len(sudah) else None
+            self._tugas_board.append((b_item, s_item))
+            tree.insert('', 'end', iid=str(idx), values=(
+                self._format_tugas_cell(b_item),
+                self._format_tugas_cell(s_item),
+            ))
+
+    def _tugas_item_at(self, event):
+        iid = self.tugas_tree.identify_row(event.y)
+        col = self.tugas_tree.identify_column(event.x)
+        if not iid:
+            return None
+        try:
+            b_item, s_item = self._tugas_board[int(iid)]
+        except (ValueError, IndexError):
+            return None
+        if col == '#1':
+            return b_item
+        return s_item
+
+    def _on_tugas_double_click(self, event):
+        """Double-klik item: Belum -> Sudah (1), Sudah -> Belum (0)."""
+        item = self._tugas_item_at(event)
+        if not item:
+            return
+        new_status = '0' if str(item.get('status')) == '1' else '1'
+        self._update_tugas_status(item, new_status)
+
+    def _on_tugas_right_click(self, event):
+        item = self._tugas_item_at(event)
+        if not item:
+            return
+        iid = self.tugas_tree.identify_row(event.y)
+        if iid:
+            self.tugas_tree.selection_set(iid)
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(label='Tandai Sudah', command=lambda: self._update_tugas_status(item, '1'))
+        menu.add_command(label='Tandai Belum', command=lambda: self._update_tugas_status(item, '0'))
+        style_menu(menu, self._tokens)
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _update_tugas_status(self, item, new_status):
+        """Kirim perintah update status tugas ke Apps Script (/donetugas ID, [1/0])."""
         if self.is_sending:
             return
-
-        task_id = self.done_id_var.get().strip()
+        task_id = str(item.get('id', '')).strip()
         if not task_id:
-            messagebox.showwarning('ID Kosong', 'Silakan masukkan ID Tugas yang ingin diubah statusnya.', parent=self)
-            self.done_id_entry.focus_set()
             return
-
-        status_text = self.done_status_var.get()
-        status_val = "1" if ("1" in status_text or "Sudah" in status_text) else "0"
-        status_label = "Sudah Selesai (1)" if status_val == "1" else "Belum Selesai (0)"
-
-        cmd = f"/donetugas {task_id},{status_val}"
+        status_label = 'Sudah Selesai (1)' if new_status == '1' else 'Belum Selesai (0)'
+        cmd = f"/donetugas {task_id},{new_status}"
         summary_desc = f"Update Status Tugas ID {task_id} -> {status_label}"
 
         self.is_sending = True
         self.status_var.set(f'Mengupdate status tugas ID {task_id}...')
+        self.tugas_status_var.set(f'Mengupdate ID {task_id}...')
         self._append_log(f'Mengirim perintah: {cmd}')
 
         t = threading.Thread(target=self._send_command_thread, args=(cmd, summary_desc, False), daemon=True)
@@ -415,14 +576,11 @@ class TaskNotePanel(ttk.Frame):
                 clean_reply = re.sub(r'<br\s*/?>', '\n', returned_reply)
                 clean_reply = re.sub(r'<[^>]+>', '', clean_reply).strip()
                 self._append_log(f"Respon Server:\n{clean_reply}")
-                if cmd_text.startswith('/donetugas'):
-                    messagebox.showinfo('Update Status Tugas', f'{clean_reply}\n\n{summary_desc}', parent=self)
             else:
                 if cmd_text.startswith('/gettugas'):
                     self._append_log("[Cek Tugas] Perintah berhasil dijalankan ke server dan rekap tugas dikirim ke Telegram bot.")
                 elif cmd_text.startswith('/donetugas'):
                     self._append_log(f"{summary_desc} berhasil dikirim ke server.")
-                    messagebox.showinfo('Update Status Tugas', f'Perintah update tugas berhasil dikirim!\n\n{summary_desc}', parent=self)
                 elif cmd_text.startswith('/absen'):
                     self._append_log("[Absen Datang] Permintaan absensi berhasil dikirim ke server & Telegram.")
                 elif cmd_text.startswith('/pulang'):
@@ -430,12 +588,32 @@ class TaskNotePanel(ttk.Frame):
                 else:
                     self._append_log(f"BERHASIL: {summary_desc}")
 
+            # Update tampilan lokal secara optimis untuk /donetugas
+            if cmd_text.startswith('/donetugas'):
+                m = re.match(r'/donetugas\s+(\S+?),\s*([01])', cmd_text)
+                if m:
+                    tid, new_st = m.group(1), m.group(2)
+                    for it in self._tugas_items:
+                        if str(it.get('id')) == tid:
+                            it['status'] = new_st
+                            break
+                    self._populate_tugas_board()
+                    belum = sum(1 for i in self._tugas_items if str(i['status']) != '1')
+                    sudah = len(self._tugas_items) - belum
+                    self.tugas_status_var.set(f'{belum} belum · {sudah} sudah')
+
+            # Muat ulang daftar tugas setelah aksi yang berhubungan dengan tugas
+            if cmd_text.startswith(('/tugas', '/donetugas', '/gettugas')):
+                self.after(700, self.refresh_tugas)
+
             if is_form:
                 self.msg_text.delete('1.0', 'end')
                 messagebox.showinfo('Berhasil', f'Data berhasil dikirim dan dicatat ke Google Sheets & Telegram!\n\n{summary_desc}', parent=self)
         else:
             self.status_var.set(f'Gagal mengirim: {err_msg}')
             self._append_log(f'GAGAL: {err_msg}')
+            if cmd_text.startswith('/donetugas'):
+                self.tugas_status_var.set('Gagal update status')
             messagebox.showerror('Gagal Mengirim', f'Terjadi kesalahan saat mengirim data:\n{err_msg}', parent=self)
 
     def open_google_sheet(self):
