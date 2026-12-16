@@ -39,7 +39,9 @@ excludes = [
     'unittest', 'pydoc', 'doctest', 'test', 'lib2to3',
     'distutils', 'setuptools', 'pip', 'wheel',
     # library berat yang tidak dipakai aplikasi ini
-    'numpy', 'pandas', 'matplotlib', 'scipy', 'IPython', 'pytest', 'requests',
+    'numpy', 'pandas', 'matplotlib', 'scipy', 'IPython', 'pytest',
+    # paket berat yang memang tidak dipakai (sisa dependensi PyMuPDF 2.x dsb.)
+    'onnxruntime', 'pymupdf_layout', 'pymupdf4llm', 'networkx', 'tabulate',
     # modul Qt berat yang tidak dipakai (hemat puluhan-ratusan MB)
     'PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets', 'PySide6.QtWebEngineQuick',
     'PySide6.QtWebChannel', 'PySide6.QtWebSockets',
@@ -64,6 +66,9 @@ if not LUMINA_FULL:
         'google_auth_oauthlib', 'google_auth_httplib2',
         'google_auth', 'httplib2', 'oauthlib',
         'pymupdf', 'fitz',
+        # requests hanya dibutuhkan google-auth-oauthlib pada build Full
+        'requests', 'requests_oauthlib',
+        'urllib3', 'certifi', 'charset_normalizer', 'idna',
     ]
 
 datas = [

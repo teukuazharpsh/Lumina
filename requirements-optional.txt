@@ -6,8 +6,10 @@
 # Catatan: untuk build Lite (Lumina.spec default), jangan install paket-paket
 # ini di venv build supaya exe tetap kecil.
 
-# Preview halaman PDF di panel Preview
-PyMuPDF
+# Preview halaman PDF di panel Preview.
+# Di-pin ke 1.24.14 agar ramping: versi 2.x menarik paket berat
+# (pymupdf-layout, pymupdf4llm, onnxruntime) yang tidak dibutuhkan.
+PyMuPDF==1.24.14
 
 # Upload ke Google Drive (tab "Upload Drive")
 google-api-python-client
