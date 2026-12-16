@@ -72,7 +72,15 @@ if not LUMINA_FULL:
 datas = [
     (os.path.join(PROJECT_DIR, 'logo.ico'), '.'),
     (os.path.join(PROJECT_DIR, 'logo.png'), '.'),
-] + qfw_datas
+]
+
+# Bundel kredensial Google Drive bila tersedia.
+# Di GitHub Actions, file ini dibuat dari secret GOOGLE_CREDENTIALS_JSON.
+_creds_file = os.path.join(PROJECT_DIR, 'credentials.json')
+if os.path.exists(_creds_file):
+    datas.append((_creds_file, '.'))
+
+datas += qfw_datas
 
 a = Analysis(
     [os.path.join(PROJECT_DIR, 'Lumina.py')],

@@ -102,6 +102,19 @@ jobs:
           REPO = "${{ github.repository }}"
           "@ | Set-Content -Path lumina_app\_build_info.py -Encoding UTF8
 
+      - name: Prepare bundled Google credentials (from secret)
+        shell: pwsh
+        env:
+          GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:GOOGLE_CREDENTIALS_JSON)) {
+            Write-Host "Secret GOOGLE_CREDENTIALS_JSON kosong - build tanpa kredensial tertanam."
+            exit 0
+          }
+          $path = Join-Path (Get-Location) 'credentials.json'
+          [IO.File]::WriteAllText($path, $env:GOOGLE_CREDENTIALS_JSON, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "credentials.json dibuat dari secret (isi tidak ditampilkan)."
+
       - name: Install dependencies
         shell: pwsh
         run: |
