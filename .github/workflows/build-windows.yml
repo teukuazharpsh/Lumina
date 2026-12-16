@@ -200,11 +200,29 @@ jobs:
     needs: [version, build]
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Prepare release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PREV_TAG: ${{ needs.version.outputs.prev_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 scripts/extract_changelog.py \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --prev-tag "$PREV_TAG" \
+            --repo "$REPO" \
+            --file CHANGELOG.md \
+            --out release-notes.md
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
@@ -212,6 +230,7 @@ jobs:
           tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: Lumina ${{ needs.version.outputs.tag }}
+          body_path: release-notes.md
           files: artifacts/*
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          generate_release_notes: false
