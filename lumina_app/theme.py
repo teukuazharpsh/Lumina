@@ -36,7 +36,9 @@ LIGHT = {
     'accent_fg': '#FFFFFF',
     'accent_soft': '#E8F0FE',
     'danger': '#B4453C',
+    'danger_bg': '#FBEAE8',
     'success': '#247A55',
+    'success_bg': '#E7F4EE',
     'code': {
         'bg': '#FAFAFA',
         'fg': '#383A42',
@@ -82,7 +84,9 @@ DARK = {
     'accent_fg': '#0E141F',
     'accent_soft': '#1D2A43',
     'danger': '#E5857C',
+    'danger_bg': '#351F1E',
     'success': '#63C79C',
+    'success_bg': '#173128',
     'code': {
         'bg': '#282C34',
         'fg': '#ABB2BF',

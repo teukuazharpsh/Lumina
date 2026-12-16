@@ -1,4 +1,4 @@
-"""Halaman Tugas & Catat (PySide6 + Fluent Widgets)."""
+"""Halaman Tugas & Catat (PySide6 + Fluent Widgets) — layout ala To Do List."""
 
 import io
 import re
@@ -11,9 +11,11 @@ import urllib.request
 import webbrowser
 
 from PySide6.QtCore import Qt, QTimer, QDate
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QSplitter,
     QTableWidgetItem, QAbstractItemView, QMessageBox, QHeaderView,
+    QApplication,
 )
 from qfluentwidgets import (
     PushButton, PrimaryPushButton, ComboBox, TextEdit, PlainTextEdit,
@@ -45,14 +47,16 @@ class TaskNotePanel(QWidget):
         'Sistem Cerdas', 'Mobile Robot', 'PLC 2', 'CNC & CAD/CAM',
         'Internet of Things', 'Desain Mekatronika',
     ]
+    PRIORITIES_DUMMY = None  # tidak dipakai (tugas tidak punya prioritas)
 
     def __init__(self, parent, app):
         super().__init__(parent)
         self.app = app
         self.is_sending = False
         self._tugas_items = []
-        self._tugas_board = []
         self._tugas_loading = False
+        self._sort_key = 'id'      # 'id' | 'date'
+        self._sort_desc = True     # True = terbaru/terbesar dulu
         self._build_ui()
         QTimer.singleShot(450, self.refresh_tugas)
 
@@ -73,12 +77,18 @@ class TaskNotePanel(QWidget):
         splitter = QSplitter(Qt.Horizontal, self)
         splitter.setChildrenCollapsible(False)
 
-        # ===== KIRI: FORM =====
-        form_card = SimpleCardWidget(splitter)
+        # ===== KIRI: FORM + TABEL + DETAIL =====
+        left = QWidget(splitter)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(8)
+
+        # --- Form ---
+        form_card = SimpleCardWidget(left)
         form_layout = QVBoxLayout(form_card)
-        form_layout.setContentsMargins(16, 14, 16, 14)
-        form_layout.setSpacing(8)
-        form_layout.addWidget(StrongBodyLabel('Formulir Input', form_card))
+        form_layout.setContentsMargins(14, 10, 14, 12)
+        form_layout.setSpacing(6)
+        form_layout.addWidget(StrongBodyLabel('Formulir Tugas / Catatan', form_card))
 
         type_row = QHBoxLayout()
         type_row.setSpacing(8)
@@ -93,22 +103,17 @@ class TaskNotePanel(QWidget):
         type_row.addStretch(1)
         form_layout.addLayout(type_row)
 
-        matkul_row = QHBoxLayout()
-        matkul_row.setSpacing(8)
-        matkul_row.addWidget(BodyLabel('Mata Kuliah', form_card), 0)
+        mk_row = QHBoxLayout()
+        mk_row.setSpacing(6)
+        mk_row.addWidget(BodyLabel('Mata Kuliah', form_card))
         self.matkul_cb = EditableComboBox(form_card)
         self.matkul_cb.addItems(self.MATKUL_LIST)
-        matkul_row.addWidget(self.matkul_cb, 1)
-        form_layout.addLayout(matkul_row)
-
-        jenis_row = QHBoxLayout()
-        jenis_row.setSpacing(8)
-        jenis_row.addWidget(BodyLabel('Jenis Pelajaran', form_card))
+        mk_row.addWidget(self.matkul_cb, 2)
+        mk_row.addWidget(BodyLabel('Jenis', form_card))
         self.jenis_cb = ComboBox(form_card)
         self.jenis_cb.addItems(['Teori', 'Praktek'])
-        jenis_row.addWidget(self.jenis_cb)
-        jenis_row.addStretch(1)
-        form_layout.addLayout(jenis_row)
+        mk_row.addWidget(self.jenis_cb, 1)
+        form_layout.addLayout(mk_row)
 
         self.deadline_widget = QWidget(form_card)
         dl_row = QHBoxLayout(self.deadline_widget)
@@ -133,11 +138,12 @@ class TaskNotePanel(QWidget):
         form_layout.addWidget(self.msg_lbl)
         self.msg_edit = TextEdit(form_card)
         self.msg_edit.setPlaceholderText('Tulis keterangan tugas atau isi catatan di sini...')
-        form_layout.addWidget(self.msg_edit, 1)
+        self.msg_edit.setFixedHeight(72)
+        form_layout.addWidget(self.msg_edit)
 
         action_row = QHBoxLayout()
         action_row.setSpacing(6)
-        self.submit_btn = PrimaryPushButton('Kirim ke Spreadsheet & Telegram', form_card)
+        self.submit_btn = PrimaryPushButton('Simpan Tugas Baru', form_card)
         self.submit_btn.clicked.connect(self.submit_data)
         action_row.addWidget(self.submit_btn)
         self.clear_btn = PushButton('Bersihkan Form', form_card)
@@ -146,87 +152,165 @@ class TaskNotePanel(QWidget):
         self.status_var = CaptionLabel('Siap mencatat.', form_card)
         action_row.addWidget(self.status_var, 1)
         form_layout.addLayout(action_row)
+        left_layout.addWidget(form_card)
 
-        # ===== KANAN: QUICK + BOARD + LOG =====
+        # --- Tabel Daftar Tugas ---
+        table_card = SimpleCardWidget(left)
+        table_layout = QVBoxLayout(table_card)
+        table_layout.setContentsMargins(14, 10, 14, 12)
+        table_layout.setSpacing(6)
+        table_head = QHBoxLayout()
+        table_head.addWidget(StrongBodyLabel('Daftar Tugas', table_card))
+        table_head.addStretch(1)
+        self.tugas_status_var = CaptionLabel('Memuat...', table_card)
+        table_head.addWidget(self.tugas_status_var)
+        table_layout.addLayout(table_head)
+
+        self.table = TableWidget(table_card)
+        self.table.setColumnCount(7)
+        self.table.setHorizontalHeaderLabels(
+            ['Status', 'ID', 'Tanggal', 'Mata Kuliah', 'Jenis', 'Deadline', 'Keterangan'])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(6, QHeaderView.Stretch)
+        self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.cellDoubleClicked.connect(self._on_double_clicked)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._on_context_menu)
+        table_layout.addWidget(self.table, 1)
+        table_layout.addWidget(CaptionLabel(
+            'Klik = lihat detail · Klik 2x = ubah status · Klik kanan = menu', table_card))
+        left_layout.addWidget(table_card, 1)
+
+        # --- Detail Tugas ---
+        detail_card = SimpleCardWidget(left)
+        detail_layout = QVBoxLayout(detail_card)
+        detail_layout.setContentsMargins(14, 10, 14, 12)
+        detail_layout.setSpacing(4)
+        detail_layout.addWidget(StrongBodyLabel('Detail Tugas', detail_card))
+        self.detail_info_lbl = BodyLabel('Klik pada item di daftar untuk melihat detail...', detail_card)
+        self.detail_info_lbl.setWordWrap(True)
+        detail_layout.addWidget(self.detail_info_lbl)
+        self.detail_text = PlainTextEdit(detail_card)
+        self.detail_text.setReadOnly(True)
+        self.detail_text.setFixedHeight(72)
+        detail_layout.addWidget(self.detail_text)
+        left_layout.addWidget(detail_card)
+
+        # ===== KANAN: STATISTIK + FILTER/SORT + AKSI + LOG =====
         right = QWidget(splitter)
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
 
-        quick_card = SimpleCardWidget(right)
-        quick_layout = QVBoxLayout(quick_card)
-        quick_layout.setContentsMargins(14, 10, 14, 12)
-        quick_layout.setSpacing(6)
-        quick_layout.addWidget(StrongBodyLabel('Presensi & Bot', quick_card))
+        # Statistik
+        stats_card = SimpleCardWidget(right)
+        stats_layout = QVBoxLayout(stats_card)
+        stats_layout.setContentsMargins(14, 10, 14, 12)
+        stats_layout.setSpacing(6)
+        stats_layout.addWidget(StrongBodyLabel('Statistik', stats_card))
+        self.stats_label = BodyLabel('Memuat data...', stats_card)
+        self.stats_label.setWordWrap(True)
+        stats_layout.addWidget(self.stats_label)
+        right_layout.addWidget(stats_card)
+
+        # Filter & Urutkan
+        filter_card = SimpleCardWidget(right)
+        filter_layout = QVBoxLayout(filter_card)
+        filter_layout.setContentsMargins(14, 10, 14, 12)
+        filter_layout.setSpacing(6)
+        filter_layout.addWidget(StrongBodyLabel('Filter & Urutkan', filter_card))
+
         grid = QGridLayout()
-        grid.setSpacing(6)
-        b_absen = PushButton(FIF.DATE_TIME, 'Absen Masuk', quick_card)
-        b_absen.clicked.connect(lambda: self.send_quick_command('/absen'))
-        grid.addWidget(b_absen, 0, 0)
-        b_pulang = PushButton(FIF.HOME, 'Absen Pulang', quick_card)
-        b_pulang.clicked.connect(lambda: self.send_quick_command('/pulang'))
-        grid.addWidget(b_pulang, 0, 1)
-        b_cek = PushButton(FIF.SYNC, 'Cek Tugas', quick_card)
-        b_cek.clicked.connect(lambda: self.send_quick_command('/gettugas'))
-        grid.addWidget(b_cek, 1, 0)
-        b_sheet = PushButton(FIF.DOCUMENT, 'Buka Spreadsheet', quick_card)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        grid.addWidget(BodyLabel('Status', filter_card), 0, 0)
+        grid.addWidget(BodyLabel('Mata Kuliah', filter_card), 0, 1)
+        self.filter_status_cb = ComboBox(filter_card)
+        self.filter_status_cb.addItems(['Semua', 'Belum', 'Sudah'])
+        self.filter_status_cb.currentTextChanged.connect(self._populate_tableview)
+        grid.addWidget(self.filter_status_cb, 1, 0)
+        self.filter_matkul_cb = ComboBox(filter_card)
+        self.filter_matkul_cb.addItems(['Semua'])
+        self.filter_matkul_cb.currentTextChanged.connect(self._populate_tableview)
+        grid.addWidget(self.filter_matkul_cb, 1, 1)
+        grid.addWidget(BodyLabel('Jenis', filter_card), 2, 0)
+        grid.addWidget(BodyLabel('Urutkan', filter_card), 2, 1)
+        self.filter_jenis_cb = ComboBox(filter_card)
+        self.filter_jenis_cb.addItems(['Semua', 'Teori', 'Praktek'])
+        self.filter_jenis_cb.currentTextChanged.connect(self._populate_tableview)
+        grid.addWidget(self.filter_jenis_cb, 3, 0)
+        self.sort_combo = ComboBox(filter_card)
+        self.sort_combo.addItems(['No (ID)', 'Tanggal Input'])
+        self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
+        grid.addWidget(self.sort_combo, 3, 1)
+        self.sort_dir_btn = PushButton('Terbaru ↓', filter_card)
+        self.sort_dir_btn.setToolTip('Klik untuk membalik arah urutan')
+        self.sort_dir_btn.clicked.connect(self._toggle_sort_dir)
+        grid.addWidget(self.sort_dir_btn, 4, 0, 1, 2)
+        filter_layout.addLayout(grid)
+        right_layout.addWidget(filter_card)
+
+        # Aksi Cepat
+        action_card = SimpleCardWidget(right)
+        action_layout = QVBoxLayout(action_card)
+        action_layout.setContentsMargins(14, 10, 14, 12)
+        action_layout.setSpacing(6)
+        action_layout.addWidget(StrongBodyLabel('Aksi Cepat', action_card))
+        grid2 = QGridLayout()
+        grid2.setHorizontalSpacing(6)
+        grid2.setVerticalSpacing(6)
+        b_refresh = PushButton(FIF.SYNC, 'Muat Ulang', action_card)
+        b_refresh.clicked.connect(self.refresh_tugas)
+        grid2.addWidget(b_refresh, 0, 0)
+        b_sheet = PushButton(FIF.DOCUMENT, 'Buka Spreadsheet', action_card)
         b_sheet.clicked.connect(self.open_google_sheet)
-        grid.addWidget(b_sheet, 1, 1)
-        quick_layout.addLayout(grid)
-        right_layout.addWidget(quick_card)
+        grid2.addWidget(b_sheet, 0, 1)
+        b_absen = PushButton(FIF.DATE_TIME, 'Absen Masuk', action_card)
+        b_absen.clicked.connect(lambda: self.send_quick_command('/absen'))
+        grid2.addWidget(b_absen, 1, 0)
+        b_pulang = PushButton(FIF.HOME, 'Absen Pulang', action_card)
+        b_pulang.clicked.connect(lambda: self.send_quick_command('/pulang'))
+        grid2.addWidget(b_pulang, 1, 1)
+        b_cek = PushButton(FIF.SEND, 'Cek Tugas', action_card)
+        b_cek.clicked.connect(lambda: self.send_quick_command('/gettugas'))
+        grid2.addWidget(b_cek, 2, 0, 1, 2)
+        action_layout.addLayout(grid2)
+        right_layout.addWidget(action_card)
 
-        board_card = SimpleCardWidget(right)
-        board_layout = QVBoxLayout(board_card)
-        board_layout.setContentsMargins(14, 10, 14, 12)
-        board_layout.setSpacing(6)
-
-        board_head = QHBoxLayout()
-        board_head.setSpacing(6)
-        board_head.addWidget(StrongBodyLabel('Status & Riwayat Tugas', board_card))
-        board_head.addWidget(CaptionLabel('Klik 2x: Belum → Sudah, Sudah → Belum', board_card))
-        board_head.addStretch(1)
-        self.tugas_status_var = CaptionLabel('Memuat...', board_card)
-        board_head.addWidget(self.tugas_status_var)
-        self.refresh_tugas_btn = PushButton(FIF.SYNC, 'Muat Ulang', board_card)
-        self.refresh_tugas_btn.clicked.connect(self.refresh_tugas)
-        board_head.addWidget(self.refresh_tugas_btn)
-        board_layout.addLayout(board_head)
-
-        self.tugas_table = TableWidget(board_card)
-        self.tugas_table.setColumnCount(2)
-        self.tugas_table.setHorizontalHeaderLabels(['Belum', 'Sudah'])
-        self.tugas_table.verticalHeader().setVisible(False)
-        self.tugas_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.tugas_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.tugas_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.tugas_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.tugas_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.tugas_table.cellDoubleClicked.connect(self._on_tugas_cell_double_clicked)
-        self.tugas_table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.tugas_table.customContextMenuRequested.connect(self._on_tugas_context_menu)
-        self.tugas_table.setMinimumHeight(150)
-        board_layout.addWidget(self.tugas_table, 1)
-
+        # Riwayat Aktivitas (log tetap)
+        log_card = SimpleCardWidget(right)
+        log_layout = QVBoxLayout(log_card)
+        log_layout.setContentsMargins(14, 10, 14, 12)
+        log_layout.setSpacing(4)
         log_head = QHBoxLayout()
-        log_head.addWidget(CaptionLabel('Riwayat Aktivitas', board_card))
+        log_head.addWidget(StrongBodyLabel('Riwayat Aktivitas', log_card))
         log_head.addStretch(1)
-        clear_log_btn = PushButton('Bersihkan', board_card)
+        clear_log_btn = PushButton('Bersihkan', log_card)
         clear_log_btn.clicked.connect(self.clear_log)
         log_head.addWidget(clear_log_btn)
-        board_layout.addLayout(log_head)
-
-        self.log_text = PlainTextEdit(board_card)
+        log_layout.addLayout(log_head)
+        self.log_text = PlainTextEdit(log_card)
         self.log_text.setReadOnly(True)
-        self.log_text.setFixedHeight(105)
+        self.log_text.setMinimumHeight(70)
         self.log_text.setPlainText('Riwayat aktivitas dan respon server akan tampil di sini...')
-        board_layout.addWidget(self.log_text)
-        right_layout.addWidget(board_card, 1)
+        log_layout.addWidget(self.log_text, 1)
+        right_layout.addWidget(log_card, 1)
 
-        splitter.addWidget(form_card)
+        splitter.addWidget(left)
         splitter.addWidget(right)
-        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([560, 620])
+        splitter.setSizes([780, 420])
         layout.addWidget(splitter, 1)
 
     # ---------------- form helpers ----------------
@@ -301,7 +385,7 @@ class TaskNotePanel(QWidget):
         threading.Thread(target=self._send_command_thread,
                          args=(cmd, summary_desc, True), daemon=True).start()
 
-    # ---------------- daftar tugas (Belum / Sudah) ----------------
+    # ---------------- fetch data ----------------
 
     def refresh_tugas(self):
         if self._tugas_loading:
@@ -372,75 +456,251 @@ class TaskNotePanel(QWidget):
             self._append_log(f'Gagal memuat daftar tugas: {err}')
             return
         self._tugas_items = items
-        self._populate_tugas_board()
-        belum = sum(1 for i in items if str(i['status']) != '1')
-        sudah = len(items) - belum
+        self._refresh_matkul_options(items)
+        self._populate_tableview()
+        self._refresh_count_label()
+
+    def _refresh_matkul_options(self, items):
+        current = self.filter_matkul_cb.currentText() or 'Semua'
+        values = sorted(
+            {(i.get('matkul') or '').strip() for i in items if (i.get('matkul') or '').strip()},
+            key=str.lower,
+        )
+        new_values = ['Semua'] + values
+        self.filter_matkul_cb.blockSignals(True)
+        self.filter_matkul_cb.clear()
+        self.filter_matkul_cb.addItems(new_values)
+        self.filter_matkul_cb.setCurrentText(current if current in new_values else 'Semua')
+        self.filter_matkul_cb.blockSignals(False)
+
+    def _refresh_count_label(self):
+        belum = sum(1 for i in self._tugas_items if str(i['status']) != '1')
+        sudah = len(self._tugas_items) - belum
         self.tugas_status_var.setText(f'{belum} belum · {sudah} sudah')
 
+    # ---------------- sorting ----------------
+
+    def _on_sort_changed(self, *_):
+        idx = self.sort_combo.currentIndex()
+        self._sort_key = 'date' if idx == 1 else 'id'
+        self._populate_tableview()
+
+    def _toggle_sort_dir(self):
+        self._sort_desc = not self._sort_desc
+        self._update_sort_dir_button()
+        self._populate_tableview()
+
+    def _update_sort_dir_button(self):
+        self.sort_dir_btn.setText('Terbaru ↓' if self._sort_desc else 'Terlama ↑')
+
     @staticmethod
-    def _format_tugas_cell(item):
-        if not item:
-            return ''
-        matkul = item.get('matkul') or 'Tugas'
-        ket = re.sub(r'\s+', ' ', item.get('keterangan') or '').strip()
-        if len(ket) > 40:
-            ket = ket[:37] + '...'
-        dl = item.get('deadline') or ''
-        text = f"[{item.get('id', '?')}] {matkul}"
-        if ket:
-            text += f" - {ket}"
-        if dl:
-            text += f" ({dl})"
-        return text
-
-    def _populate_tugas_board(self):
-        belum = [i for i in self._tugas_items if str(i['status']) != '1']
-        sudah = [i for i in self._tugas_items if str(i['status']) == '1']
-        self._tugas_board = []
-        rows = max(len(belum), len(sudah))
-        self.tugas_table.setRowCount(rows)
-        for idx in range(rows):
-            b_item = belum[idx] if idx < len(belum) else None
-            s_item = sudah[idx] if idx < len(sudah) else None
-            self._tugas_board.append((b_item, s_item))
-            for col, item in ((0, b_item), (1, s_item)):
-                text = self._format_tugas_cell(item)
-                cell = QTableWidgetItem(text)
-                if item:
-                    tip = (f"[{item.get('id', '')}] {item.get('matkul', '')}\n"
-                           f"Deadline: {item.get('deadline', '')}\n"
-                           f"{item.get('keterangan', '')}")
-                    cell.setToolTip(tip)
-                self.tugas_table.setItem(idx, col, cell)
-
-    def _board_item(self, row, col):
-        try:
-            b_item, s_item = self._tugas_board[row]
-        except (IndexError, TypeError):
+    def _parse_tugas_date(text):
+        """Parse tanggal kolom 'Tanggal'/'Deadline' sheet Tugas (format sheet: M/D/YYYY).
+        Fallback ke D/M/YYYY dan ISO YYYY-MM-DD. Return datetime.date | None."""
+        text = (text or '').strip()
+        if not text or text == '-':
             return None
-        return b_item if col == 0 else s_item
+        parts = text.split('/')
+        if len(parts) == 3:
+            try:
+                a, b, y = int(parts[0]), int(parts[1]), int(parts[2])
+            except ValueError:
+                return None
+            candidates = [(y, a, b), (y, b, a)] if a != b else [(y, a, b)]
+            for (yy, mm, dd) in candidates:
+                try:
+                    return datetime.date(yy, mm, dd)
+                except ValueError:
+                    continue
+            return None
+        for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%m-%d-%Y'):
+            try:
+                return datetime.datetime.strptime(text, fmt).date()
+            except ValueError:
+                continue
+        return None
 
-    def _on_tugas_cell_double_clicked(self, row, col):
-        item = self._board_item(row, col)
-        if not item:
+    @staticmethod
+    def _as_int_id(item):
+        try:
+            return int(str(item.get('id', '')).strip())
+        except (TypeError, ValueError):
+            return None
+
+    def _sort_tugas_items(self, items):
+        """Kembalikan salinan list terurut sesuai _sort_key & _sort_desc."""
+        items = list(items)
+        desc = self._sort_desc
+        if self._sort_key == 'date':
+            dated = []
+            undated = []
+            for it in items:
+                d = self._parse_tugas_date(it.get('tanggal', ''))
+                if d is None:
+                    undated.append(it)
+                else:
+                    nid = self._as_int_id(it)
+                    dated.append((d, nid if nid is not None else -1, it))
+            dated.sort(key=lambda pair: (pair[0], pair[1]), reverse=desc)
+            return [it for _d, _id, it in dated] + undated
+        numeric = [it for it in items if self._as_int_id(it) is not None]
+        non_numeric = [it for it in items if self._as_int_id(it) is None]
+        numeric.sort(key=lambda it: self._as_int_id(it), reverse=desc)
+        return numeric + non_numeric
+
+    # ---------------- filter & tabel ----------------
+
+    def _apply_filters(self, items):
+        filtered = list(items)
+        f_status = self.filter_status_cb.currentText()
+        if f_status == 'Belum':
+            filtered = [i for i in filtered if str(i['status']) != '1']
+        elif f_status == 'Sudah':
+            filtered = [i for i in filtered if str(i['status']) == '1']
+        f_matkul = self.filter_matkul_cb.currentText()
+        if f_matkul and f_matkul != 'Semua':
+            filtered = [i for i in filtered
+                        if (i.get('matkul') or '').strip().lower() == f_matkul.lower()]
+        f_jenis = self.filter_jenis_cb.currentText()
+        if f_jenis and f_jenis != 'Semua':
+            filtered = [i for i in filtered
+                        if (i.get('jenis') or '').strip().lower() == f_jenis.lower()]
+        return filtered
+
+    def _populate_tableview(self, *_):
+        self.table.setRowCount(0)
+        self._filtered_items = self._apply_filters(self._sort_tugas_items(self._tugas_items))
+        t = self.app.theme.tokens()
+        today = datetime.date.today()
+        self.table.setRowCount(len(self._filtered_items))
+        for r, item in enumerate(self._filtered_items):
+            is_done = str(item.get('status')) == '1'
+            status_text = 'Sudah' if is_done else 'Belum'
+            dl = (item.get('deadline') or '').strip()
+            dl_date = self._parse_tugas_date(dl)
+            is_overdue = (not is_done) and dl_date is not None and dl_date < today
+            ket = re.sub(r'\s+', ' ', item.get('keterangan') or '').strip()
+            ket_short = (ket[:57] + '...') if len(ket) > 60 else ket
+            deadline_text = f'Lewat: {dl}' if is_overdue else (dl or '-')
+            values = [
+                status_text,
+                item.get('id', ''),
+                item.get('tanggal', '') or '-',
+                item.get('matkul', ''),
+                item.get('jenis', ''),
+                deadline_text,
+                ket_short,
+            ]
+            for c, val in enumerate(values):
+                cell = QTableWidgetItem(str(val))
+                if is_done:
+                    cell.setForeground(QColor(t['text_muted']))
+                if c == 0:
+                    cell.setForeground(QColor(t['success'] if is_done else t['text_secondary']))
+                if c == 5 and is_overdue:
+                    cell.setForeground(QColor(t['danger']))
+                if c == 6 and ket:
+                    cell.setToolTip(ket)
+                self.table.setItem(r, c, cell)
+        self._update_stats()
+
+    def _update_stats(self):
+        total = len(self._tugas_items)
+        done = sum(1 for i in self._tugas_items if str(i['status']) == '1')
+        pending = total - done
+        today = datetime.date.today()
+        overdue_count = 0
+        for i in self._tugas_items:
+            if str(i['status']) != '1':
+                dl = self._parse_tugas_date(i.get('deadline', ''))
+                if dl and dl < today:
+                    overdue_count += 1
+        lines = [
+            f'Total: {total}',
+            f'Belum: {pending}',
+            f'Sudah: {done}',
+        ]
+        if overdue_count:
+            lines.append(f'Lewat Deadline: {overdue_count}')
+        self.stats_label.setText('\n'.join(lines))
+
+    # ---------------- interaksi ----------------
+
+    def _find_item(self, item_id):
+        for item in self._tugas_items:
+            if str(item.get('id')) == str(item_id):
+                return item
+        return None
+
+    def _selected_item(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        row = rows[0].row()
+        id_cell = self.table.item(row, 1)
+        if id_cell is None:
+            return None
+        return self._find_item(id_cell.text())
+
+    def _on_selection_changed(self):
+        item = self._selected_item()
+        if item:
+            self._show_detail(item)
+
+    def _show_detail(self, item):
+        status_text = 'Sudah Selesai' if str(item.get('status')) == '1' else 'Belum Selesai'
+        dl = item.get('deadline') or '-'
+        info = (
+            f"ID {item.get('id', '')} · {item.get('matkul', '')} ({item.get('jenis', '')})\n"
+            f"Tanggal Input: {item.get('tanggal', '') or '-'}   Deadline: {dl}\n"
+            f"Status: {status_text}"
+        )
+        self.detail_info_lbl.setText(info)
+        keterangan = item.get('keterangan', '') or '(Tidak ada keterangan)'
+        self.detail_text.setPlainText(f'Keterangan:\n{keterangan}')
+
+    def _on_double_clicked(self, row, _col):
+        id_cell = self.table.item(row, 1)
+        if id_cell is None:
             return
-        new_status = '0' if str(item.get('status')) == '1' else '1'
-        self._update_tugas_status(item, new_status)
+        item = self._find_item(id_cell.text())
+        if item:
+            new_status = '0' if str(item.get('status')) == '1' else '1'
+            self._update_tugas_status(item, new_status)
 
-    def _on_tugas_context_menu(self, pos):
-        index = self.tugas_table.indexAt(pos)
+    def _on_context_menu(self, pos):
+        index = self.table.indexAt(pos)
         if not index.isValid():
             return
-        item = self._board_item(index.row(), index.column())
+        row = index.row()
+        id_cell = self.table.item(row, 1)
+        if id_cell is None:
+            return
+        item = self._find_item(id_cell.text())
         if not item:
             return
+        self.table.selectRow(row)
         menu = RoundMenu(parent=self)
         menu.addAction(Action(FIF.COMPLETED, 'Tandai Sudah',
                               triggered=lambda checked=False: self._update_tugas_status(item, '1')))
         menu.addAction(Action(FIF.CANCEL, 'Tandai Belum',
                               triggered=lambda checked=False: self._update_tugas_status(item, '0')))
+        menu.addSeparator()
+        menu.addAction(Action(FIF.COPY, 'Salin ID',
+                              triggered=lambda checked=False: self._copy_text(str(item.get('id', '')))))
+        menu.addAction(Action(FIF.COPY, 'Salin Detail',
+                              triggered=lambda checked=False: self._copy_text(
+                                  f"[{item.get('id', '')}] {item.get('matkul', '')} ({item.get('jenis', '')}) "
+                                  f"- {item.get('keterangan', '')}")))
         try:
-            menu.exec(self.tugas_table.viewport().mapToGlobal(pos))
+            menu.exec(self.table.viewport().mapToGlobal(pos))
+        except Exception:
+            pass
+
+    def _copy_text(self, text):
+        try:
+            QApplication.clipboard().setText(text)
+            self._set_status('Disalin ke clipboard.')
         except Exception:
             pass
 
@@ -543,10 +803,8 @@ class TaskNotePanel(QWidget):
                         if str(it.get('id')) == tid:
                             it['status'] = new_st
                             break
-                    self._populate_tugas_board()
-                    belum = sum(1 for i in self._tugas_items if str(i['status']) != '1')
-                    sudah = len(self._tugas_items) - belum
-                    self.tugas_status_var.setText(f'{belum} belum · {sudah} sudah')
+                    self._populate_tableview()
+                    self._refresh_count_label()
 
             if cmd_text.startswith(('/tugas', '/donetugas', '/gettugas')):
                 QTimer.singleShot(700, self.refresh_tugas)

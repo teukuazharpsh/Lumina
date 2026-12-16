@@ -1,4 +1,4 @@
-"""Halaman Folder (PySide6): tree folder lazy-load + preview file + search/auto-sync."""
+"""Halaman Folder Workspace (PySide6): beberapa tab folder, masing-masing tree lazy + preview."""
 
 import os
 import shutil
@@ -6,11 +6,12 @@ import datetime
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTreeWidgetItem,
     QFileDialog, QInputDialog, QMessageBox, QStyle, QAbstractItemView,
+    QScrollArea, QPushButton, QStackedWidget, QSizePolicy,
 )
 from qfluentwidgets import (
     PushButton, PrimaryPushButton, SearchLineEdit, TreeWidget,
@@ -35,8 +36,289 @@ LOADED_ROLE = Qt.UserRole + 2
 PLACEHOLDER_ROLE = Qt.UserRole + 3
 
 
-class FolderPage(QWidget):
-    """Halaman folder: tree di kiri, preview di kanan."""
+# ============================================================
+# Tab button (custom strip)
+# ============================================================
+
+class _FolderTabButton(QWidget):
+    clicked = Signal()
+    closeClicked = Signal()
+
+    def __init__(self, title: str, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 2, 0)
+        layout.setSpacing(0)
+
+        self.name_btn = QPushButton(title, self)
+        self.name_btn.setObjectName('folderTabName')
+        self.name_btn.setCursor(Qt.PointingHandCursor)
+        self.name_btn.setToolTip(title)
+        self.name_btn.clicked.connect(self.clicked.emit)
+        layout.addWidget(self.name_btn)
+
+        self.close_btn = QPushButton('×', self)
+        self.close_btn.setObjectName('folderTabClose')
+        self.close_btn.setFixedSize(22, 22)
+        self.close_btn.setCursor(Qt.PointingHandCursor)
+        self.close_btn.setToolTip('Tutup tab')
+        self.close_btn.clicked.connect(self.closeClicked.emit)
+        layout.addWidget(self.close_btn)
+
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+
+    def set_active(self, active: bool):
+        for w in (self, self.name_btn):
+            w.setProperty('active', bool(active))
+            w.style().unpolish(w)
+            w.style().polish(w)
+        self.name_btn.update()
+
+
+# ============================================================
+# Folder Workspace (header + tab strip + stacked tabs)
+# ============================================================
+
+class FolderWorkspace(QWidget):
+    """Halaman Folder: tombol Tambah Folder + tab untuk tiap folder yang dibuka."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self._items = []   # list of {'button': _FolderTabButton, 'tab': FolderTab}
+
+        self._build_ui()
+        self._apply_theme(self.app.theme.tokens())
+        try:
+            self.app.theme.themeChanged.connect(self._on_theme_changed)
+        except Exception:
+            pass
+        self._update_view()
+
+    # ---------------- UI ----------------
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 10)
+        layout.setSpacing(8)
+
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addWidget(StrongBodyLabel('Folder', self))
+        header.addWidget(CaptionLabel('Kelola beberapa folder dalam tab terpisah', self))
+        header.addStretch(1)
+        self.add_btn = PrimaryPushButton(FIF.FOLDER_ADD, 'Tambah Folder', self)
+        self.add_btn.clicked.connect(self.add_folder_dialog)
+        header.addWidget(self.add_btn)
+        layout.addLayout(header)
+
+        # Tab strip
+        self.tab_scroll = QScrollArea(self)
+        self.tab_scroll.setWidgetResizable(False)
+        self.tab_scroll.setFixedHeight(44)
+        self.tab_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tab_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.tab_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.tab_scroll.setStyleSheet('QScrollArea { background: transparent; border: none; }')
+
+        self._tab_host = QWidget()
+        self._tab_host.setStyleSheet('background: transparent;')
+        self._tab_layout = QHBoxLayout(self._tab_host)
+        self._tab_layout.setContentsMargins(0, 0, 0, 0)
+        self._tab_layout.setSpacing(4)
+        self.tab_scroll.setWidget(self._tab_host)
+        layout.addWidget(self.tab_scroll)
+
+        # Halaman konten tab
+        self.stack = QStackedWidget(self)
+        layout.addWidget(self.stack, 1)
+
+        # Empty state
+        self.empty_page = QWidget(self)
+        empty_layout = QVBoxLayout(self.empty_page)
+        empty_layout.addStretch(1)
+        title = StrongBodyLabel('Belum ada folder yang dibuka', self.empty_page)
+        title.setAlignment(Qt.AlignCenter)
+        empty_layout.addWidget(title)
+        sub = CaptionLabel('Tambahkan folder untuk mulai menjelajah file dan preview-nya.', self.empty_page)
+        sub.setAlignment(Qt.AlignCenter)
+        empty_layout.addWidget(sub)
+        empty_btn = PrimaryPushButton(FIF.FOLDER_ADD, 'Tambah Folder', self.empty_page)
+        empty_btn.clicked.connect(self.add_folder_dialog)
+        empty_layout.addSpacing(6)
+        empty_layout.addWidget(empty_btn, 0, Qt.AlignHCenter)
+        empty_layout.addStretch(2)
+        self.stack.addWidget(self.empty_page)
+        self._update_view()
+
+    def _apply_theme(self, t):
+        self._tab_host.setStyleSheet(f"""
+        QPushButton#folderTabName {{
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            padding: 5px 8px;
+            color: {t['text_secondary']};
+            font-family: 'Segoe UI';
+            font-size: 10pt;
+            text-align: left;
+        }}
+        QPushButton#folderTabName:hover {{
+            background: {t['surface_alt']};
+            color: {t['text']};
+        }}
+        QPushButton#folderTabName[active="true"] {{
+            background: {t['accent_soft']};
+            color: {t['accent']};
+            border: 1px solid {t['border']};
+            font-weight: 600;
+        }}
+        QPushButton#folderTabClose {{
+            background: transparent;
+            border: none;
+            color: {t['text_muted']};
+            font-family: 'Segoe UI';
+            font-size: 12pt;
+            padding: 0px;
+        }}
+        QPushButton#folderTabClose:hover {{
+            background: {t['danger_bg']};
+            color: {t['danger']};
+            border-radius: 4px;
+        }}
+        """)
+
+    def _on_theme_changed(self, *_):
+        try:
+            self._apply_theme(self.app.theme.tokens())
+        except Exception:
+            pass
+
+    # ---------------- tab management ----------------
+
+    def add_folder_dialog(self):
+        folder = QFileDialog.getExistingDirectory(self, 'Pilih folder')
+        if not folder:
+            return
+        self.add_folder(folder)
+
+    def add_folder(self, folder_path: str):
+        if not folder_path:
+            return None
+        try:
+            path_str = str(Path(folder_path).resolve())
+        except Exception:
+            path_str = str(folder_path)
+
+        # Jika folder sudah dibuka di tab lain → langsung pilih tab tersebut
+        for item in self._items:
+            tab = item['tab']
+            if tab.root_path is not None and str(tab.root_path) == path_str:
+                self._select_item(item)
+                return tab
+
+        tab = FolderTab(self.stack, self.app)
+        tab.setObjectName(f'folderTab{len(self._items) + 1}')
+        self.stack.addWidget(tab)
+
+        base_title = Path(path_str).name or path_str
+        existing_titles = {item['tab'].property('tabTitle') for item in self._items}
+        title = base_title
+        n = 2
+        while title in existing_titles:
+            title = f'{base_title} ({n})'
+            n += 1
+        tab.setProperty('tabTitle', title)
+
+        button = _FolderTabButton(title, self._tab_host)
+        self._tab_layout.addWidget(button)
+        item = {'button': button, 'tab': tab}
+        self._items.append(item)
+
+        button.clicked.connect(lambda b=button: self._select_button(b))
+        button.closeClicked.connect(lambda b=button: self._close_button(b))
+
+        tab.open_root(path_str)
+        self.stack.setCurrentWidget(tab)
+        self.tab_scroll.show()
+        self._tab_host.adjustSize()
+        self._update_active_styles()
+        QTimer.singleShot(0, lambda b=button: self.tab_scroll.ensureWidgetVisible(b))
+        return tab
+
+    def _item_by_button(self, button):
+        for item in self._items:
+            if item['button'] is button:
+                return item
+        return None
+
+    def _select_button(self, button):
+        item = self._item_by_button(button)
+        if item is not None:
+            self._select_item(item)
+
+    def _select_item(self, item):
+        self.stack.setCurrentWidget(item['tab'])
+        self._update_active_styles()
+        try:
+            self.tab_scroll.ensureWidgetVisible(item['button'])
+        except Exception:
+            pass
+
+    def _close_button(self, button):
+        item = self._item_by_button(button)
+        if item is None:
+            return
+        idx = self._items.index(item)
+        tab = item['tab']
+
+        try:
+            tab.close_tab()
+        except Exception:
+            pass
+        self.stack.removeWidget(tab)
+        tab.deleteLater()
+
+        self._tab_layout.removeWidget(button)
+        button.setParent(None)
+        button.deleteLater()
+        self._items.pop(idx)
+
+        if self._items:
+            new_idx = min(idx, len(self._items) - 1)
+            self._select_item(self._items[new_idx])
+        else:
+            self.stack.setCurrentWidget(self.empty_page)
+        self._tab_host.adjustSize()
+        self._update_view()
+
+    def _update_active_styles(self):
+        current = self.stack.currentWidget()
+        for item in self._items:
+            item['button'].set_active(item['tab'] is current)
+
+    def _update_view(self):
+        has_tabs = bool(self._items)
+        self.tab_scroll.setVisible(has_tabs)
+        if not has_tabs:
+            self.stack.setCurrentWidget(self.empty_page)
+        self._update_active_styles()
+
+    def closeEvent(self, event):
+        for item in self._items:
+            try:
+                item['tab'].close_tab()
+            except Exception:
+                pass
+        super().closeEvent(event)
+
+
+# ============================================================
+# FolderTab — isi satu tab folder (tree lazy + preview)
+# ============================================================
+
+class FolderTab(QWidget):
+    """Satu tab folder: tree folder lazy-load di kiri, preview file di kanan."""
 
     def __init__(self, parent, app):
         super().__init__(parent)
@@ -67,15 +349,11 @@ class FolderPage(QWidget):
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 10)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
         top = QHBoxLayout()
         top.setSpacing(6)
-        self.pick_btn = PrimaryPushButton(FIF.FOLDER, 'Pilih Folder', self)
-        self.pick_btn.clicked.connect(self.pick_folder)
-        top.addWidget(self.pick_btn)
-
         self.new_folder_btn = PushButton(FIF.FOLDER_ADD, 'Folder Baru', self)
         self.new_folder_btn.clicked.connect(self._toolbar_new_folder)
         top.addWidget(self.new_folder_btn)
@@ -130,6 +408,30 @@ class FolderPage(QWidget):
         try:
             self._sc_rename = QShortcut(QKeySequence('F2'), self.tree, activated=self._shortcut_rename)
             self._sc_delete = QShortcut(QKeySequence.Delete, self.tree, activated=self._shortcut_delete)
+        except Exception:
+            pass
+
+    # ---------------- open / close ----------------
+
+    def open_root(self, folder: str):
+        self.root_path = Path(folder)
+        self.open_paths = {str(self.root_path)}
+        self._search_mode = False
+        try:
+            self.search_edit.blockSignals(True)
+            self.search_edit.clear()
+            self.search_edit.blockSignals(False)
+        except Exception:
+            pass
+        self.path_label.setText(str(self.root_path))
+        self._rebuild_tree()
+        if not self._poll_timer.isActive():
+            self._poll_timer.start()
+
+    def close_tab(self):
+        try:
+            self._poll_timer.stop()
+            self._search_timer.stop()
         except Exception:
             pass
 
@@ -243,25 +545,7 @@ class FolderPage(QWidget):
         if path and self._item_kind(current) == 'file' and os.path.isfile(path):
             self.preview.show_file(path)
 
-    # ---------------- pick folder & tree rebuild ----------------
-
-    def pick_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, 'Pilih folder')
-        if not folder:
-            return
-        self.root_path = Path(folder)
-        self.open_paths = {str(self.root_path)}
-        self._search_mode = False
-        try:
-            self.search_edit.blockSignals(True)
-            self.search_edit.clear()
-            self.search_edit.blockSignals(False)
-        except Exception:
-            pass
-        self.path_label.setText(str(self.root_path))
-        self._rebuild_tree()
-        if not self._poll_timer.isActive():
-            self._poll_timer.start()
+    # ---------------- tree rebuild ----------------
 
     def _rebuild_tree(self):
         if not self.root_path or not self.root_path.exists():

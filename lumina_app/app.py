@@ -13,7 +13,7 @@ from qfluentwidgets import (
 from .utils import get_app_base_dirs
 from .theme import ThemeManager
 from .qt_utils import init_invoker
-from .folder_panel import FolderPage
+from .folder_panel import FolderWorkspace
 from .spreadsheet_panel import SpreadsheetPanel
 from .drive_panel import DriveUploadPanel
 from .task_note_panel import TaskNotePanel
@@ -54,8 +54,6 @@ class LuminaWindow(FluentWindow):
         self.resize(1280, 780)
         self.setMinimumSize(1024, 640)
 
-        self._folder_count = 0
-        self._folder_pages = []
         self._lazy_pages = {}
 
         self._load_icon()
@@ -73,8 +71,10 @@ class LuminaWindow(FluentWindow):
         except Exception:
             pass
 
-        # Halaman pertama: Folder (langsung dibuat)
-        self.add_folder_page(first=True)
+        # Halaman pertama: Folder Workspace (langsung dibuat; tab folder ada di dalamnya)
+        self.folder_page = FolderWorkspace(self, self)
+        self.folder_page.setObjectName('folderPage')
+        self.addSubInterface(self.folder_page, FIF.FOLDER, 'Folder')
 
         # Halaman lain: lazy (dibuat saat pertama dibuka)
         self.task_page = self._make_lazy('task', lambda parent: TaskNotePanel(parent, self))
@@ -92,13 +92,8 @@ class LuminaWindow(FluentWindow):
         self.news_page = self._make_lazy('news', lambda parent: NewsPanel(parent, self))
         self.addSubInterface(self.news_page, FIF.GLOBE, 'Berita')
 
-        # Menu bawah: tambah folder & tema
+        # Menu bawah: tema
         try:
-            self.navigationInterface.addItem(
-                'add_folder', FIF.FOLDER_ADD, 'Tambah Folder',
-                onClick=self._on_add_folder, selectable=False,
-                position=NavigationItemPosition.BOTTOM,
-            )
             self.navigationInterface.addItem(
                 'theme', FIF.BRIGHTNESS, 'Tema',
                 onClick=self._show_theme_menu, selectable=False,
@@ -107,7 +102,7 @@ class LuminaWindow(FluentWindow):
         except Exception:
             pass
 
-        self.switchTo(self._folder_pages[0])
+        self.switchTo(self.folder_page)
 
     # ---------------- helpers ----------------
 
@@ -128,21 +123,6 @@ class LuminaWindow(FluentWindow):
         page.set_factory(factory)
         self._lazy_pages[key] = page
         return page
-
-    # ---------------- folder pages ----------------
-
-    def add_folder_page(self, first=False):
-        self._folder_count += 1
-        page = FolderPage(self, self)
-        page.setObjectName(f'folderPage{self._folder_count}')
-        self.addSubInterface(page, FIF.FOLDER, f'Folder {self._folder_count}')
-        self._folder_pages.append(page)
-        if not first:
-            self.switchTo(page)
-        return page
-
-    def _on_add_folder(self, *_args):
-        self.add_folder_page(first=False)
 
     # ---------------- tema ----------------
 
