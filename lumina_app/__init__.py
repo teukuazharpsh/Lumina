@@ -19,5 +19,5 @@ Package ini berisi modul-modul terpisah:
     app.py               : LuminaWindow (FluentWindow + sidebar navigation)
 """
 
-__version__ = '3.0.0'
+__version__ = '1.0.0'
 __app_name__ = 'Lumina'

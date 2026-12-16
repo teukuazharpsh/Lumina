@@ -9,7 +9,13 @@ venv/
 # PyInstaller
 build/
 dist/
+dist_installer/
 *.spec.bak
+
+# Artefak build / update
+artifacts/
+prev/
+prev_app/
 
 # Secrets — JANGAN pernah commit ke GitHub
 credentials.json

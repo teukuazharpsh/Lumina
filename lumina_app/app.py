@@ -2,15 +2,16 @@
 
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QCursor
-from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QMessageBox
 from qfluentwidgets import (
     FluentWindow, NavigationItemPosition, FluentIcon as FIF,
     RoundMenu, Action,
 )
 
-from .utils import get_app_base_dirs
+from .utils import get_app_base_dirs, migrate_legacy_data
+from . import _build_info, updater
 from .theme import ThemeManager
 from .qt_utils import init_invoker
 from .folder_panel import FolderWorkspace
@@ -92,8 +93,13 @@ class LuminaWindow(FluentWindow):
         self.news_page = self._make_lazy('news', lambda parent: NewsPanel(parent, self))
         self.addSubInterface(self.news_page, FIF.GLOBE, 'Berita')
 
-        # Menu bawah: tema
+        # Menu bawah: Cek Update & tema
         try:
+            self.navigationInterface.addItem(
+                'update', FIF.UPDATE, 'Cek Update',
+                onClick=lambda *_: self._check_updates(manual=True), selectable=False,
+                position=NavigationItemPosition.BOTTOM,
+            )
             self.navigationInterface.addItem(
                 'theme', FIF.BRIGHTNESS, 'Tema',
                 onClick=self._show_theme_menu, selectable=False,
@@ -104,7 +110,18 @@ class LuminaWindow(FluentWindow):
 
         self.switchTo(self.folder_page)
 
+        # Cek update otomatis (hanya pada build exe resmi yang punya info repositori)
+        if getattr(sys, 'frozen', False) and str(getattr(_build_info, 'REPO', '') or '').strip():
+            QTimer.singleShot(3000, lambda: self._check_updates(manual=False))
+
     # ---------------- helpers ----------------
+
+    def _check_updates(self, manual=False):
+        try:
+            updater.check_for_updates(self, manual=manual)
+        except Exception as e:
+            if manual:
+                QMessageBox.warning(self, 'Cek Update', f'Gagal memeriksa update:\n{e}')
 
     def _load_icon(self):
         for base_dir in get_app_base_dirs():
@@ -152,9 +169,27 @@ class LuminaWindow(FluentWindow):
             self.switchTo(page)
 
 
+_APP_MUTEX_HANDLE = None
+
+
+def _ensure_app_mutex():
+    """Named mutex Windows agar installer Inno Setup bisa mendeteksi Lumina yang sedang berjalan."""
+    global _APP_MUTEX_HANDLE
+    if _APP_MUTEX_HANDLE is not None:
+        return
+    try:
+        if sys.platform.startswith('win'):
+            import ctypes
+            _APP_MUTEX_HANDLE = ctypes.windll.kernel32.CreateMutexW(None, False, 'LuminaAppMutex')
+    except Exception:
+        _APP_MUTEX_HANDLE = None
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName('Lumina')
+    _ensure_app_mutex()
+    migrate_legacy_data()
     init_invoker()
     window = LuminaWindow()
     window.show()

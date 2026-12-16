@@ -3,6 +3,7 @@
 import os
 import re
 import sys
+import shutil
 import platform
 import subprocess
 from pathlib import Path
@@ -43,13 +44,50 @@ def copy_to_clipboard(text):
         pass
 
 
+def get_user_data_dir() -> Path:
+    """Direktori data user Lumina (tidak ikut tertimpa saat update/install ulang)."""
+    if sys.platform.startswith('win'):
+        base = os.environ.get('APPDATA')
+        if base:
+            return Path(base) / 'Lumina'
+    return Path.home() / '.lumina'
+
+
 def get_persistent_dir() -> Path:
     """Direktori persisten untuk file milik aplikasi (token.json, news_feeds.json, settings.json).
-    - Mode .exe (frozen): folder tempat .exe berada.
+    - Mode .exe (frozen): %APPDATA%\\Lumina (aman dari update installer).
     - Mode .py: folder root proyek (satu tingkat di atas package `lumina_app/`)."""
     if getattr(sys, 'frozen', False):
-        return Path(sys.executable).resolve().parent
+        d = get_user_data_dir()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        return d
     return Path(__file__).resolve().parent.parent
+
+
+# File yang dulu disimpan di folder .exe dan sekarang dipindah ke %APPDATA%\Lumina
+LEGACY_DATA_FILES = ('credentials.json', 'token.json', 'settings.json', 'news_feeds.json')
+
+
+def migrate_legacy_data():
+    """Salin data user dari folder .exe lama ke %APPDATA%\\Lumina (sekali saja)."""
+    if not getattr(sys, 'frozen', False):
+        return
+    try:
+        exe_dir = Path(sys.executable).resolve().parent
+    except Exception:
+        return
+    target = get_persistent_dir()
+    for name in LEGACY_DATA_FILES:
+        src = exe_dir / name
+        dst = target / name
+        try:
+            if src.exists() and not dst.exists():
+                shutil.copy2(str(src), str(dst))
+        except Exception:
+            pass
 
 
 def get_app_base_dirs():
@@ -59,6 +97,8 @@ def get_app_base_dirs():
         dirs.append(Path(sys._MEIPASS))
     if getattr(sys, 'frozen', False):
         dirs.append(Path(sys.executable).resolve().parent)
+        # data user (credentials.json, dll.) juga dicari di %APPDATA%\Lumina
+        dirs.append(get_user_data_dir())
     if '__file__' in globals():
         pkg_dir = Path(os.path.dirname(os.path.abspath(__file__)))
         dirs.append(pkg_dir)

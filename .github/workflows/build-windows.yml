@@ -19,7 +19,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      prev_version: ${{ steps.ver.outputs.prev_version }}
+      prev_tag: ${{ steps.ver.outputs.prev_tag }}
+    steps:
+      - name: Determine next version
+        id: ver
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VER="${TAG#v}"
+            PREV_TAG=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
+              --jq '.[].tag_name' 2>/dev/null \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+            if [[ "$PREV_TAG" == "$TAG" ]]; then PREV_TAG=""; fi
+          else
+            LATEST=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
+              --jq '.[].tag_name' 2>/dev/null \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+            PREV_TAG="$LATEST"
+            if [[ -z "$LATEST" ]]; then
+              VER="1.0.0"
+            else
+              V="${LATEST#v}"
+              IFS='.' read -r MAJOR MINOR PATCH <<< "$V"
+              PATCH=$((10#$PATCH + 1))
+              if (( PATCH > 99 )); then
+                PATCH=0
+                MINOR=$((10#$MINOR + 1))
+                if (( MINOR > 99 )); then
+                  MINOR=0
+                  MAJOR=$((10#$MAJOR + 1))
+                fi
+              fi
+              VER="${MAJOR}.${MINOR}.${PATCH}"
+            fi
+            TAG="v${VER}"
+          fi
+          if [[ -n "$PREV_TAG" && "$PREV_TAG" == "$TAG" ]]; then PREV_TAG=""; fi
+          PREV_VER="${PREV_TAG#v}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prev_version=${PREV_VER}" >> "$GITHUB_OUTPUT"
+          echo "prev_tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Versi baru: ${TAG} (sebelumnya: ${PREV_TAG:-tidak ada})"
+
   build:
+    needs: version
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -39,6 +92,16 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Inject build info
+        shell: pwsh
+        run: |
+          @"
+          """Info build Lumina (dibuat otomatis oleh GitHub Actions)."""
+          VERSION = "${{ needs.version.outputs.version }}"
+          FLAVOR = "${{ matrix.name }}"
+          REPO = "${{ github.repository }}"
+          "@ | Set-Content -Path lumina_app\_build_info.py -Encoding UTF8
+
       - name: Install dependencies
         shell: pwsh
         run: |
@@ -56,52 +119,86 @@ jobs:
           LUMINA_FULL: ${{ matrix.full }}
         run: python -m PyInstaller --clean --noconfirm Lumina.spec
 
-      - name: Zip artifact
+      - name: Download previous release assets for delta
+        if: needs.version.outputs.prev_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $prevTag = "${{ needs.version.outputs.prev_tag }}"
+          $flavor = "${{ matrix.name }}"
+          New-Item -ItemType Directory -Force -Path prev | Out-Null
+          gh release download $prevTag --repo "${{ github.repository }}" `
+            --pattern "manifest-$flavor.json" `
+            --pattern "Lumina-files-v*-$flavor.zip" `
+            --dir prev
+          $zip = Get-ChildItem prev -Filter "Lumina-files-*-$flavor.zip" | Select-Object -First 1
+          if ($zip) { Expand-Archive -Path $zip.FullName -DestinationPath prev_app -Force }
+
+      - name: Build manifest and delta
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/Lumina/* -DestinationPath "Lumina-${{ matrix.name }}-windows.zip" -Force
+          $flavor = "${{ matrix.name }}"
+          $ver = "${{ needs.version.outputs.version }}"
+          $prevVer = "${{ needs.version.outputs.prev_version }}"
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $deltaArgs = @()
+          if ("$prevVer" -ne "" -and (Test-Path "prev\manifest-$flavor.json") -and (Test-Path "prev_app")) {
+            python scripts\make_delta.py `
+              --current-dir dist\Lumina `
+              --current-version $ver `
+              --prev-dir prev_app `
+              --prev-manifest "prev\manifest-$flavor.json" `
+              --prev-version $prevVer `
+              --flavor $flavor `
+              --out-dir artifacts
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $deltaArgs = @("--delta-meta", "artifacts\delta-meta-$flavor.json")
+          }
+          python scripts\make_manifest.py `
+            --app-dir dist\Lumina `
+            --flavor $flavor `
+            --version $ver `
+            --out-dir artifacts `
+            @deltaArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload artifact
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DMyAppVersion=${{ needs.version.outputs.version }}" "/DMyBuild=${{ matrix.name }}" "installer\Lumina.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "dist_installer\Lumina-Setup-v${{ needs.version.outputs.version }}-${{ matrix.name }}.exe" artifacts\
+
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Lumina-${{ matrix.name }}-windows
-          path: Lumina-${{ matrix.name }}-windows.zip
+          name: Lumina-v${{ needs.version.outputs.version }}-${{ matrix.name }}
+          path: artifacts/*
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
-      - name: Determine version and tag
-        id: meta
-        shell: bash
-        run: |
-          VERSION=$(grep -oP "__version__\s*=\s*'\K[^']+" lumina_app/__init__.py || echo "0.0.0")
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            TAG="v${VERSION}"
-          fi
-          echo "version=${VERSION}"
-          echo "tag=${TAG}"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Lumina ${{ steps.meta.outputs.tag }}
-          files: artifacts/*.zip
+          name: Lumina ${{ needs.version.outputs.tag }}
+          files: artifacts/*
           fail_on_unmatched_files: true
           generate_release_notes: true
