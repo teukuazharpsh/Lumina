@@ -33,6 +33,23 @@ from .constants import (
 from .utils import open_with_default_app
 
 
+# QtPdf di-import lazy: modul ini hanya ikut pada build Full
+_QTPDF_CLASS = None
+_QTPDF_CHECKED = False
+
+
+def _get_pdf_document_class():
+    global _QTPDF_CLASS, _QTPDF_CHECKED
+    if not _QTPDF_CHECKED:
+        _QTPDF_CHECKED = True
+        try:
+            from PySide6.QtPdf import QPdfDocument as _Doc
+            _QTPDF_CLASS = _Doc
+        except Exception:
+            _QTPDF_CLASS = None
+    return _QTPDF_CLASS
+
+
 # ============================================================
 # Code editor + line numbers + syntax highlighter
 # ============================================================
@@ -583,64 +600,65 @@ class PreviewPanel(QWidget):
         self.footer.setText(
             f'Gambar: {ow}×{oh} px (Tampil: {tw}×{th}) · Zoom: {int(self._img_zoom * 100)}%')
 
-    # ---------------- PDF ----------------
-
-    @staticmethod
-    def _open_pdf_doc(path):
-        try:
-            import pymupdf
-            return pymupdf, pymupdf.open(path)
-        except ImportError:
-            try:
-                import fitz
-                return fitz, fitz.open(path)
-            except ImportError:
-                return None, None
+    # ---------------- PDF (QtPdf) ----------------
 
     def _load_pdf(self, path, size):
-        lib, doc = self._open_pdf_doc(path)
-        if doc is None:
+        PdfDocument = _get_pdf_document_class()
+        if PdfDocument is None:
             self._show_msg(
-                'Preview PDF membutuhkan PyMuPDF.\n\nInstall: pip install PyMuPDF',
+                'Preview PDF tidak tersedia pada build ini.\n\n'
+                'Gunakan build Full (menyertakan modul QtPdf).',
                 show_open=True)
             return
         try:
-            self._pdf_path = path
-            self._pdf_size_bytes = size
-            self._pdf_page_idx = 0
-            self._pdf_total_pages = doc.page_count
-        finally:
+            doc = PdfDocument()
+            doc.load(path)
+            if doc.status() != PdfDocument.Status.Ready or doc.pageCount() <= 0:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
+                self._show_msg('Gagal membuka PDF.', show_open=True)
+                return
+            total = doc.pageCount()
             try:
                 doc.close()
             except Exception:
                 pass
-        if self._pdf_total_pages == 0:
-            self._show_msg('PDF kosong (0 halaman).', show_open=True)
+        except Exception as e:
+            self._show_msg(f'Gagal membuka PDF:\n{e}', show_open=True)
             return
+
+        self._pdf_path = path
+        self._pdf_size_bytes = size
+        self._pdf_page_idx = 0
+        self._pdf_total_pages = total
         self._show_page(self.pdf_page)
         self._pdf_render_current_page()
 
     def _pdf_render_current_page(self):
         if not self._pdf_path or self._pdf_total_pages == 0:
             return
-        lib, doc = self._open_pdf_doc(self._pdf_path)
-        if doc is None:
+        PdfDocument = _get_pdf_document_class()
+        if PdfDocument is None:
             return
+        doc = PdfDocument()
         try:
-            if self._pdf_page_idx >= doc.page_count:
+            doc.load(self._pdf_path)
+            if doc.status() != PdfDocument.Status.Ready or doc.pageCount() <= 0:
+                raise RuntimeError('Dokumen PDF gagal dimuat')
+            if self._pdf_page_idx >= doc.pageCount():
                 self._pdf_page_idx = 0
-            page = doc[self._pdf_page_idx]
-            pix = page.get_pixmap(matrix=lib.Matrix(self._pdf_zoom, self._pdf_zoom))
-            image = QImage(pix.samples, pix.width, pix.height, pix.stride,
-                           QImage.Format_RGB888).copy()
+            pt = doc.pagePointSize(self._pdf_page_idx)
+            target_w = max(1, int(round(pt.width() * self._pdf_zoom)))
+            target_h = max(1, int(round(pt.height() * self._pdf_zoom)))
+            image = doc.render(self._pdf_page_idx, QSize(target_w, target_h))
+            if image is None or image.isNull():
+                raise RuntimeError('Hasil render kosong')
             qpix = QPixmap.fromImage(image)
             self.pdf_label.setPixmap(qpix)
             self.pdf_label.resize(qpix.size())
         except Exception as e:
-            try:
-                doc.close()
-            except Exception:
-                pass
             self._show_msg(f'Gagal merender halaman PDF:\n{e}', show_open=True)
             return
         finally:

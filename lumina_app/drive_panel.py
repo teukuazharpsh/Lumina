@@ -21,19 +21,13 @@ from qfluentwidgets import (
 )
 
 from .constants import IMAGE_EXTS_NATIVE, IMAGE_EXTS_PILLOW
-from .utils import (
-    file_icon,
-    get_app_base_dirs,
-    get_persistent_dir,
-    parse_drive_folder_id,
-)
+from .utils import parse_drive_folder_id
 from .qt_utils import ui_call
+from . import gdrive_rest
 
 
 class DriveUploadPanel(QWidget):
-    """Tab upload file / gambar clipboard ke folder Google Drive (OAuth2)."""
-
-    SCOPES = ['https://www.googleapis.com/auth/drive.file']
+    """Tab upload file / gambar clipboard ke folder Google Drive (OAuth2 + REST)."""
 
     def __init__(self, parent, app):
         super().__init__(parent)
@@ -278,54 +272,6 @@ class DriveUploadPanel(QWidget):
             return
         webbrowser.open(url)
 
-    # ---------------- Google Drive auth ----------------
-
-    def _authenticate(self):
-        try:
-            from google.auth.transport.requests import Request  # type: ignore
-            from google.oauth2.credentials import Credentials  # type: ignore
-            from google_auth_oauthlib.flow import InstalledAppFlow  # type: ignore
-            from googleapiclient.discovery import build  # type: ignore
-        except ImportError:
-            raise RuntimeError(
-                'Library Google API belum terinstall.\n\n'
-                'Jalankan:\n'
-                'pip install google-api-python-client '
-                'google-auth-httplib2 google-auth-oauthlib')
-
-        creds_file = None
-        for base_dir in get_app_base_dirs():
-            candidate = base_dir / 'credentials.json'
-            if candidate.exists():
-                creds_file = candidate
-                break
-
-        persistent_dir = get_persistent_dir()
-        token_file = persistent_dir / 'token.json'
-
-        if not creds_file or not creds_file.exists():
-            searched_list = "\n".join(f" • {d}" for d in get_app_base_dirs())
-            raise FileNotFoundError(
-                f'File credentials.json tidak ditemukan.\n\n'
-                f'Pencarian telah memeriksa di:\n{searched_list}\n\n'
-                'Solusi:\n'
-                '1. Letakkan file credentials.json di folder yang sama dengan Lumina.exe, ATAU\n'
-                '2. Build ulang dengan menyertakan credentials: --add-data "credentials.json;."')
-
-        creds = None
-        if token_file.exists():
-            creds = Credentials.from_authorized_user_file(str(token_file), self.SCOPES)
-
-        if not creds or not creds.valid:
-            if creds and creds.expired and creds.refresh_token:
-                creds.refresh(Request())
-            else:
-                flow = InstalledAppFlow.from_client_secrets_file(str(creds_file), self.SCOPES)
-                creds = flow.run_local_server(port=0)
-            token_file.write_text(creds.to_json(), encoding='utf-8')
-
-        return build('drive', 'v3', credentials=creds)
-
     # ---------------- upload ----------------
 
     def _start_upload(self):
@@ -366,9 +312,6 @@ class DriveUploadPanel(QWidget):
 
     def _do_upload(self, folder_id, filename, source_path, qimage):
         try:
-            service = self._authenticate()
-            from googleapiclient.http import MediaFileUpload  # type: ignore
-
             temp_to_delete = None
             if source_path and os.path.isfile(source_path):
                 upload_file_path = source_path
@@ -383,11 +326,8 @@ class DriveUploadPanel(QWidget):
             else:
                 raise ValueError('Tidak ada file atau gambar yang dipilih.')
 
-            file_metadata = {'name': filename, 'parents': [folder_id]}
-            media = MediaFileUpload(upload_file_path, mimetype=mimetype, resumable=True)
-            uploaded = service.files().create(
-                body=file_metadata, media_body=media,
-                fields='id,name,webViewLink').execute()
+            uploaded = gdrive_rest.upload_file_to_drive(
+                upload_file_path, filename, folder_id, mimetype)
 
             if temp_to_delete and os.path.exists(temp_to_delete):
                 try:

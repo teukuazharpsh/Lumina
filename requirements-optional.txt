@@ -1,17 +1,8 @@
 # Lumina — dependensi OPSIONAL
-# Install hanya yang fitur-nya kamu pakai:
 #
-#   pip install -r requirements-optional.txt
+# Sejak Tier 1, fitur Full (preview PDF + upload Google Drive) TIDAK membutuhkan
+# paket pihak ketiga tambahan:
+#   - Preview PDF memakai PySide6.QtPdf (sudah termasuk dalam PySide6)
+#   - Upload Google Drive memakai OAuth2 + REST via urllib (stdlib Python)
 #
-# Catatan: untuk build Lite (Lumina.spec default), jangan install paket-paket
-# ini di venv build supaya exe tetap kecil.
-
-# Preview halaman PDF di panel Preview.
-# Di-pin ke 1.24.14 agar ramping: versi 2.x menarik paket berat
-# (pymupdf-layout, pymupdf4llm, onnxruntime) yang tidak dibutuhkan.
-PyMuPDF==1.24.14
-
-# Upload ke Google Drive (tab "Upload Drive")
-google-api-python-client
-google-auth-httplib2
-google-auth-oauthlib
+# File ini sengaja dibiarkan kosong (tetap ada agar perintah pip -r tidak error).

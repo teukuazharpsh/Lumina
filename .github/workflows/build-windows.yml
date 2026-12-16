@@ -109,7 +109,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pyinstaller
           if ("${{ matrix.full }}" -eq "1") {
-            python -m pip install -r requirements-optional.txt
+            python -c "from PySide6.QtPdf import QPdfDocument; print('QtPdf OK')"
           }
           python -c "import PySide6, qfluentwidgets, sys; print('PySide6', PySide6.__version__, '| Python', sys.version)"
 

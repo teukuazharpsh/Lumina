@@ -22,9 +22,9 @@ Kode aplikasi berada di package `lumina_app/`:
 Jalankan dengan Python 64-bit:  py -3.12-64 Lumina.py
 Dependensi utama (lihat requirements.txt):
     pip install PySide6 PySide6-Fluent-Widgets
-Dependensi opsional (lihat requirements-optional.txt):
-    PyMuPDF (preview PDF), google-api-python-client + google-auth-httplib2 +
-    google-auth-oauthlib (upload Google Drive).
+Tidak ada dependensi opsional tambahan: preview PDF (build Full) memakai
+QtPdf bagian dari PySide6, dan upload Google Drive memakai OAuth2 + REST
+dengan urllib (stdlib).
 """
 
 import sys

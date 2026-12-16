@@ -7,16 +7,16 @@ Cara pakai (dari folder proyek, di venv 64-bit yang bersih):
     pyinstaller --clean --noconfirm Lumina.spec
 
 Profil build lewat environment variable:
-    LUMINA_FULL=1  -> ikut sertakan PyMuPDF + Google API client
-                      (preview PDF & upload Drive aktif)
-    (default 0)    -> build Lite, ukuran paling kecil
+    LUMINA_FULL=1  -> ikut sertakan modul PySide6.QtPdf (preview PDF)
+    (default 0)    -> build Lite (tanpa preview PDF; upload Drive tetap ada)
 
 Contoh (Windows cmd):
     set LUMINA_FULL=1
     pyinstaller --clean --noconfirm Lumina.spec
 
 Hasil: dist/Lumina/Lumina.exe (folder onedir).
-File credentials.json / token.json TIDAK dibundel — letakkan di samping .exe.
+File credentials.json / token.json TIDAK dibundel — letakkan di %APPDATA%\\Lumina
+atau di samping .exe.
 """
 
 import os
@@ -40,8 +40,13 @@ excludes = [
     'distutils', 'setuptools', 'pip', 'wheel',
     # library berat yang tidak dipakai aplikasi ini
     'numpy', 'pandas', 'matplotlib', 'scipy', 'IPython', 'pytest',
-    # paket berat yang memang tidak dipakai (sisa dependensi PyMuPDF 2.x dsb.)
-    'onnxruntime', 'pymupdf_layout', 'pymupdf4llm', 'networkx', 'tabulate',
+    # library Google API & PyMuPDF sudah tidak dipakai (Drive pakai REST stdlib, PDF pakai QtPdf)
+    'google', 'googleapiclient',
+    'google_auth_oauthlib', 'google_auth_httplib2',
+    'google_auth', 'httplib2', 'oauthlib',
+    'pymupdf', 'fitz', 'onnxruntime', 'pymupdf_layout', 'pymupdf4llm', 'networkx', 'tabulate',
+    # HTTP client pihak ketiga tidak dipakai (semua pakai urllib stdlib)
+    'requests', 'requests_oauthlib', 'urllib3', 'certifi', 'charset_normalizer', 'idna',
     # modul Qt berat yang tidak dipakai (hemat puluhan-ratusan MB)
     'PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets', 'PySide6.QtWebEngineQuick',
     'PySide6.QtWebChannel', 'PySide6.QtWebSockets',
@@ -55,21 +60,14 @@ excludes = [
     'PySide6.QtLocation', 'PySide6.QtPositioning',
     'PySide6.QtNetworkAuth', 'PySide6.QtSql', 'PySide6.QtTest',
     'PySide6.QtOpenGL', 'PySide6.QtOpenGLWidgets',
-    'PySide6.QtPdf', 'PySide6.QtPdfWidgets',
+    'PySide6.QtPdfWidgets',
     'PySide6.QtSensors', 'PySide6.QtSerialPort', 'PySide6.QtSerialBus',
     'PySide6.QtRemoteObjects', 'PySide6.QtHelp',
 ]
 
 if not LUMINA_FULL:
-    excludes += [
-        'google', 'googleapiclient',
-        'google_auth_oauthlib', 'google_auth_httplib2',
-        'google_auth', 'httplib2', 'oauthlib',
-        'pymupdf', 'fitz',
-        # requests hanya dibutuhkan google-auth-oauthlib pada build Full
-        'requests', 'requests_oauthlib',
-        'urllib3', 'certifi', 'charset_normalizer', 'idna',
-    ]
+    # Build Lite: tanpa modul QtPdf (preview PDF hanya di build Full)
+    excludes += ['PySide6.QtPdf']
 
 datas = [
     (os.path.join(PROJECT_DIR, 'logo.ico'), '.'),
@@ -89,6 +87,54 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# ============================================================
+# Trim bundle: buang terjemahan Qt, plugin & resource yang tidak dipakai
+# ============================================================
+
+_DROP_PATTERNS = (
+    '/translations/',
+    '/qml/',
+    '/resources/',
+    '/plugins/sqldrivers/',
+    '/plugins/sceneparsers/',
+    '/plugins/assetimporters/',
+    '/plugins/renderers/',
+    '/plugins/qmltooling/',
+    '/plugins/multimedia/',
+    '/plugins/designer/',
+    '/plugins/canbus/',
+    '/plugins/geoservices/',
+    '/plugins/position/',
+    '/plugins/texttospeech/',
+    '/plugins/geometryloaders/',
+    '/plugins/webview/',
+    '/plugins/sensors/',
+    '/plugins/generic/',
+    '/plugins/renderplugins/',
+    '/plugins/scxmldatamodel/',
+    '/plugins/vectorimageformats/',
+    '/opengl32sw.dll',
+    '/d3dcompiler_47.dll',
+    '/__pycache__/',
+)
+
+
+def _trim_toc(entries):
+    kept = []
+    for entry in entries:
+        try:
+            dest = str(entry[0]).replace('\\', '/').lower()
+        except Exception:
+            dest = ''
+        if any(pat in dest for pat in _DROP_PATTERNS):
+            continue
+        kept.append(entry)
+    return kept
+
+
+a.binaries = _trim_toc(a.binaries)
+a.datas = _trim_toc(a.datas)
 
 pyz = PYZ(a.pure)
 
