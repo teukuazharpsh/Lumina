@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPalette, QShortcut
 from PySide6.QtWebEngineCore import (
     QWebEnginePage, QWebEnginePermission, QWebEngineProfile,
 )
@@ -43,6 +43,18 @@ def is_web_url(url: str) -> bool:
     return bool(re.match(r'^https?://', url or '', re.I))
 
 
+_GOOGLE_AUTH_RE = re.compile(r'(^|\.)accounts\.google\.[a-z.]+$', re.I)
+
+
+def is_google_auth_url(url: str) -> bool:
+    """True untuk halaman login Google (yang memblokir browser tertanam)."""
+    try:
+        host = QUrl(url).host()
+    except Exception:
+        return False
+    return bool(host and _GOOGLE_AUTH_RE.match(host))
+
+
 def short_title(title: str, limit: int = 28) -> str:
     title = ' '.join((title or '').split())
     return title[:limit - 1] + '…' if len(title) > limit else title
@@ -66,6 +78,8 @@ class BrowserTab(QWidget):
         super().__init__(parent)
         self.panel = panel
         self._current_url = ''
+        self._last_safe_url = ''
+        self._handoff_active = False
         self._loading = False
         self._build_ui()
         if url:
@@ -155,11 +169,43 @@ class BrowserTab(QWidget):
     def _on_url_changed(self, qurl):
         url = qurl.toString()
         if is_web_url(url):
+            # Google menolak login dari browser tertanam (WebView) ->
+            # alihkan ke browser default sistem.
+            if is_google_auth_url(url) and not self._handoff_active:
+                self._handoff_google(url)
+                return
             self._current_url = url
+            if not is_google_auth_url(url):
+                self._last_safe_url = url
             if not self.url_edit.hasFocus():
                 self.url_edit.setText(url)
         self._update_nav_buttons()
         self.panel.schedule_save()
+
+    def _handoff_google(self, url: str):
+        """Buka halaman login Google di browser sistem (bukan QtWebEngine)."""
+        self._handoff_active = True
+        try:
+            self.view.stop()
+            opened = QDesktopServices.openUrl(QUrl(url))
+            if opened:
+                QMessageBox.information(
+                    self, 'Login Google',
+                    'Google memblokir login dari browser tertanam (WebView) demi '
+                    'keamanan, jadi halaman login dibuka di browser default Windows.\n\n'
+                    'Selesaikan login di sana lalu kembali ke Lumina. Cookie login '
+                    'tidak ikut masuk ke tab Browser Lumina.')
+            else:
+                QMessageBox.warning(
+                    self, 'Login Google',
+                    'Google memblokir login di browser tertanam dan browser default '
+                    'tidak bisa dibuka. Salin URL ini ke browser biasa:\n\n' + url)
+            target = self._last_safe_url or BROWSER_HOME_URL
+            self._current_url = target
+            self.url_edit.setText(target)
+            self.view.setUrl(QUrl(target))
+        finally:
+            self._handoff_active = False
 
     def _on_title_changed(self, title):
         self.panel.update_tab_label(self, title)
