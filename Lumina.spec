@@ -9,6 +9,8 @@ Cara pakai (dari folder proyek, di venv 64-bit yang bersih):
 Profil build lewat environment variable:
     LUMINA_FULL=1  -> ikut sertakan modul PySide6.QtPdf (preview PDF)
     (default 0)    -> build Lite (tanpa preview PDF; upload Drive tetap ada)
+    LUMINA_UPX=1   -> kompres DLL dengan UPX (installer/on-disk lebih kecil,
+                      tapi startup sedikit lebih lambat & rawan false positive AV)
 
 Contoh (Windows cmd):
     set LUMINA_FULL=1
@@ -30,14 +32,16 @@ except Exception:
     qfw_datas = []
 
 LUMINA_FULL = os.environ.get('LUMINA_FULL', '0') == '1'
+LUMINA_UPX = os.environ.get('LUMINA_UPX', '0') == '1'
 
 # ------------------------------------------------------------
 # Modul yang dibuang untuk memperkecil ukuran
 # ------------------------------------------------------------
 excludes = [
     # stdlib yang tidak dipakai
-    'unittest', 'pydoc', 'doctest', 'test', 'lib2to3',
-    'distutils', 'setuptools', 'pip', 'wheel',
+    'unittest', 'pydoc', 'pydoc_data', 'doctest', 'test', 'lib2to3',
+    'distutils', 'setuptools', 'pip', 'wheel', 'ensurepip',
+    'tkinter', 'xmlrpc', 'pdb', 'curses',
     # library berat yang tidak dipakai aplikasi ini
     'numpy', 'pandas', 'matplotlib', 'scipy', 'IPython', 'pytest',
     # library Google API & PyMuPDF sudah tidak dipakai (Drive pakai REST stdlib, PDF pakai QtPdf)
@@ -92,7 +96,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=excludes,
     noarchive=False,
-    optimize=0,
+    optimize=2,
 )
 
 # ============================================================
@@ -140,6 +144,9 @@ def _trim_toc(entries):
             dest = str(entry[0]).replace('\\', '/').lower()
         except Exception:
             dest = ''
+        # Lokal QtWebEngine: simpan hanya en-US.pak (Chromium fallback ke sini).
+        if '/qtwebengine_locales/' in dest and not dest.endswith('/en-us.pak'):
+            continue
         if any(keep in dest for keep in _KEEP_OVERRIDES):
             kept.append(entry)
             continue
@@ -163,7 +170,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=False,
+    upx=LUMINA_UPX,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -178,7 +185,7 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=False,
+    upx=LUMINA_UPX,
     upx_exclude=[],
     name='Lumina',
 )
