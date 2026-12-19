@@ -55,24 +55,27 @@ def is_google_auth_url(url: str) -> bool:
     return bool(host and _GOOGLE_AUTH_RE.match(host))
 
 
-def external_signin_url(url: str) -> str:
+def external_signin_url(url: str, fallback: str = '') -> str:
     """URL login Google yang berguna saat dibuka di browser sistem.
 
-    Halaman 'rejected' (hasil blokir WebView) tetap menampilkan error di
-    browser biasa, jadi arahkan ke halaman login bersih; parameter `continue`
-    dipertahankan agar tujuan awal tidak hilang.
+    Google langsung melempar ke parameter `continue` (mis. google.com) bila
+    browser sistem sudah punya sesi, sehingga halaman login tidak pernah
+    tampil. `prompt=select_account` memaksa halaman pilih akun/login muncul
+    lebih dulu, dan `continue` diarahkan ke halaman asal pengguna.
     """
+    cont = ''
     try:
-        parsed = urlparse(url)
+        cont = (parse_qs(urlparse(url).query).get('continue') or [''])[0]
     except Exception:
-        return 'https://accounts.google.com/'
-    low = (url or '').lower()
-    if 'rejected' in (parsed.path or '').lower() or 'disallowed_useragent' in low:
-        cont = (parse_qs(parsed.query).get('continue') or [''])[0]
-        if cont:
-            return 'https://accounts.google.com/ServiceLogin?' + urlencode({'continue': cont})
-        return 'https://accounts.google.com/'
-    return url
+        pass
+    if not is_web_url(cont) or is_google_auth_url(cont):
+        cont = fallback if (is_web_url(fallback) and not is_google_auth_url(fallback)) else ''
+    if not cont:
+        cont = 'https://www.google.com/'
+    return 'https://accounts.google.com/ServiceLogin?' + urlencode({
+        'continue': cont,
+        'prompt': 'select_account',
+    })
 
 
 def short_title(title: str, limit: int = 28) -> str:
@@ -207,7 +210,7 @@ class BrowserTab(QWidget):
         self._handoff_active = True
         try:
             self.view.stop()
-            external = external_signin_url(url)
+            external = external_signin_url(url, self._last_safe_url)
             opened = QDesktopServices.openUrl(QUrl(external))
             if opened:
                 QMessageBox.information(
