@@ -31,14 +31,23 @@ class LazyPage(QWidget):
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._factory = None
         self._inner = None
+        self._building = False
 
     def set_factory(self, factory):
         self._factory = factory
 
     def ensure_built(self):
-        if self._inner is None and self._factory is not None:
-            self._inner = self._factory(self)
-            self._layout.addWidget(self._inner)
+        # Guard re-entrancy: pembuatan panel berat (mis. QtWebEngine) bisa
+        # memproses event loop dan memicu showEvent lagi sebelum _inner diisi.
+        if self._inner is not None or self._factory is None or self._building:
+            return self._inner
+        self._building = True
+        try:
+            inner = self._factory(self)
+            self._inner = inner
+            self._layout.addWidget(inner)
+        finally:
+            self._building = False
         return self._inner
 
     def showEvent(self, event):
