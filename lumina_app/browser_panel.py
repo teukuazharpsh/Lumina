@@ -3,7 +3,7 @@
 import json
 import re
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPalette, QShortcut
@@ -53,6 +53,26 @@ def is_google_auth_url(url: str) -> bool:
     except Exception:
         return False
     return bool(host and _GOOGLE_AUTH_RE.match(host))
+
+
+def external_signin_url(url: str) -> str:
+    """URL login Google yang berguna saat dibuka di browser sistem.
+
+    Halaman 'rejected' (hasil blokir WebView) tetap menampilkan error di
+    browser biasa, jadi arahkan ke halaman login bersih; parameter `continue`
+    dipertahankan agar tujuan awal tidak hilang.
+    """
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return 'https://accounts.google.com/'
+    low = (url or '').lower()
+    if 'rejected' in (parsed.path or '').lower() or 'disallowed_useragent' in low:
+        cont = (parse_qs(parsed.query).get('continue') or [''])[0]
+        if cont:
+            return 'https://accounts.google.com/ServiceLogin?' + urlencode({'continue': cont})
+        return 'https://accounts.google.com/'
+    return url
 
 
 def short_title(title: str, limit: int = 28) -> str:
@@ -187,7 +207,8 @@ class BrowserTab(QWidget):
         self._handoff_active = True
         try:
             self.view.stop()
-            opened = QDesktopServices.openUrl(QUrl(url))
+            external = external_signin_url(url)
+            opened = QDesktopServices.openUrl(QUrl(external))
             if opened:
                 QMessageBox.information(
                     self, 'Login Google',
@@ -199,7 +220,7 @@ class BrowserTab(QWidget):
                 QMessageBox.warning(
                     self, 'Login Google',
                     'Google memblokir login di browser tertanam dan browser default '
-                    'tidak bisa dibuka. Salin URL ini ke browser biasa:\n\n' + url)
+                    'tidak bisa dibuka. Salin URL ini ke browser biasa:\n\n' + external)
             target = self._last_safe_url or BROWSER_HOME_URL
             self._current_url = target
             self.url_edit.setText(target)
