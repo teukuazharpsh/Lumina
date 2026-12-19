@@ -93,6 +93,10 @@ class LuminaWindow(FluentWindow):
         self.news_page = self._make_lazy('news', lambda parent: NewsPanel(parent, self))
         self.addSubInterface(self.news_page, FIF.GLOBE, 'Berita')
 
+        # Browser diimpor saat halaman pertama kali dibuka (QtWebEngine berat saat start).
+        self.browser_page = self._make_lazy('browser', self._make_browser_page)
+        self.addSubInterface(self.browser_page, FIF.APPLICATION, 'Browser')
+
         # Menu bawah: Cek Update & tema
         try:
             self.navigationInterface.addItem(
@@ -140,6 +144,10 @@ class LuminaWindow(FluentWindow):
         page.set_factory(factory)
         self._lazy_pages[key] = page
         return page
+
+    def _make_browser_page(self, parent):
+        from .browser_panel import BrowserPanel
+        return BrowserPanel(parent, self)
 
     # ---------------- tema ----------------
 

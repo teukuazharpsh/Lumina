@@ -5,6 +5,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Halaman **Browser** mini (QtWebEngine): banyak tab yang bisa ditambah terus, URL tiap tab dipulihkan saat aplikasi dibuka lagi, login/cookie tersimpan, unduhan ke folder pilihan, serta izin situs (mikrofon/kamera) dengan konfirmasi.
+
 ## [1.0.3] - 2026-12-16
 
 ### Changed

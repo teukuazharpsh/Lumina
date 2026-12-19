@@ -1,0 +1,509 @@
+"""Halaman Browser mini (PySide6 + QtWebEngine): multi-tab, URL diingat, sesi tersimpan."""
+
+import json
+import re
+from pathlib import Path
+from urllib.parse import quote
+
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QKeySequence, QPalette, QShortcut
+from PySide6.QtWebEngineCore import (
+    QWebEnginePage, QWebEnginePermission, QWebEngineProfile,
+)
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QHBoxLayout, QMessageBox, QTabWidget,
+    QVBoxLayout, QWidget,
+)
+from qfluentwidgets import FluentIcon as FIF, LineEdit, TransparentToolButton
+
+from .constants import BROWSER_HOME_URL, BROWSER_SEARCH_URL
+from .utils import get_persistent_dir, get_user_data_dir
+
+
+# ============================================================
+# Helper
+# ============================================================
+
+def normalize_browser_url(text: str):
+    """Ubah input user menjadi URL http(s), atau URL pencarian Google."""
+    text = (text or '').strip()
+    if not text:
+        return None
+    if re.match(r'^https?://', text, re.I):
+        return text
+    if ' ' not in text and re.match(
+            r'^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?(/.*)?$', text, re.I):
+        local = re.match(r'^(localhost|127\.0\.0\.1)(:\d+)?(/.*)?$', text, re.I)
+        return ('http://' if local else 'https://') + text
+    return BROWSER_SEARCH_URL.format(query=quote(text))
+
+
+def is_web_url(url: str) -> bool:
+    return bool(re.match(r'^https?://', url or '', re.I))
+
+
+def short_title(title: str, limit: int = 28) -> str:
+    title = ' '.join((title or '').split())
+    return title[:limit - 1] + '…' if len(title) > limit else title
+
+
+def host_of(url: str) -> str:
+    try:
+        return QUrl(url).host()
+    except Exception:
+        return ''
+
+
+# ============================================================
+# Satu tab browser
+# ============================================================
+
+class BrowserTab(QWidget):
+    """Satu tab: toolbar (kembali/maju/muat ulang/home/alamat) + QWebEngineView."""
+
+    def __init__(self, parent, panel: 'BrowserPanel', url: str = ''):
+        super().__init__(parent)
+        self.panel = panel
+        self._current_url = ''
+        self._loading = False
+        self._build_ui()
+        if url:
+            self.navigate(url)
+
+    # ---------------- UI ----------------
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.toolbar = QWidget(self)
+        bar = QHBoxLayout(self.toolbar)
+        bar.setContentsMargins(6, 4, 6, 4)
+        bar.setSpacing(2)
+
+        self.back_btn = TransparentToolButton(FIF.LEFT_ARROW, self.toolbar)
+        self.back_btn.setToolTip('Kembali (Alt+←)')
+        self.back_btn.clicked.connect(self._go_back)
+        bar.addWidget(self.back_btn)
+
+        self.forward_btn = TransparentToolButton(FIF.RIGHT_ARROW, self.toolbar)
+        self.forward_btn.setToolTip('Maju (Alt+→)')
+        self.forward_btn.clicked.connect(self._go_forward)
+        bar.addWidget(self.forward_btn)
+
+        self.reload_btn = TransparentToolButton(FIF.SYNC, self.toolbar)
+        self.reload_btn.setToolTip('Muat ulang (F5)')
+        self.reload_btn.clicked.connect(self.reload_or_stop)
+        bar.addWidget(self.reload_btn)
+
+        self.home_btn = TransparentToolButton(FIF.HOME, self.toolbar)
+        self.home_btn.setToolTip('Beranda')
+        self.home_btn.clicked.connect(lambda: self.navigate(BROWSER_HOME_URL))
+        bar.addWidget(self.home_btn)
+
+        self.url_edit = LineEdit(self.toolbar)
+        self.url_edit.setClearButtonEnabled(True)
+        self.url_edit.setPlaceholderText('Masukkan alamat website atau kata pencarian...')
+        self.url_edit.returnPressed.connect(self._on_address_entered)
+        self.url_edit.installEventFilter(self)
+        bar.addWidget(self.url_edit, 1)
+
+        layout.addWidget(self.toolbar)
+
+        self.view = QWebEngineView(self)
+        self.page = QWebEnginePage(self.panel.profile, self.view)
+        self.view.setPage(self.page)
+        layout.addWidget(self.view, 1)
+
+        self.view.urlChanged.connect(self._on_url_changed)
+        self.view.titleChanged.connect(self._on_title_changed)
+        self.view.iconChanged.connect(lambda icon: self.panel.set_tab_icon(self, icon))
+        self.view.loadStarted.connect(self._on_load_started)
+        self.view.loadFinished.connect(self._on_load_finished)
+        self.page.newWindowRequested.connect(self._on_new_window)
+        self.page.fullScreenRequested.connect(self._on_fullscreen)
+        self.page.permissionRequested.connect(self.panel._on_permission_requested)
+        self._update_nav_buttons()
+
+    def eventFilter(self, obj, event):
+        if obj is self.url_edit and event.type() == QEvent.FocusIn:
+            self.url_edit.selectAll()
+        return super().eventFilter(obj, event)
+
+    # ---------------- navigasi ----------------
+
+    def current_url(self) -> str:
+        return self._current_url
+
+    def navigate(self, url: str):
+        target = normalize_browser_url(url)
+        if not target or not is_web_url(target):
+            return
+        self._current_url = target
+        self.url_edit.setText(target)
+        self.view.setUrl(QUrl(target))
+        self.panel.schedule_save()
+
+    def _on_address_entered(self):
+        target = normalize_browser_url(self.url_edit.text())
+        if target:
+            self.navigate(target)
+        self.view.setFocus()
+
+    def _on_url_changed(self, qurl):
+        url = qurl.toString()
+        if is_web_url(url):
+            self._current_url = url
+            if not self.url_edit.hasFocus():
+                self.url_edit.setText(url)
+        self._update_nav_buttons()
+        self.panel.schedule_save()
+
+    def _on_title_changed(self, title):
+        self.panel.update_tab_label(self, title)
+        self.panel.schedule_save()
+
+    def _go_back(self):
+        self.view.back()
+
+    def _go_forward(self):
+        self.view.forward()
+
+    def reload_or_stop(self):
+        if self._loading:
+            self.view.stop()
+        else:
+            self.view.reload()
+
+    def _update_nav_buttons(self):
+        try:
+            history = self.view.history()
+            self.back_btn.setEnabled(history.canGoBack())
+            self.forward_btn.setEnabled(history.canGoForward())
+        except Exception:
+            pass
+
+    # ---------------- status muat ----------------
+
+    def _on_load_started(self):
+        self._loading = True
+        self.reload_btn.setIcon(FIF.CANCEL)
+        self.reload_btn.setToolTip('Hentikan')
+
+    def _on_load_finished(self, ok):
+        self._loading = False
+        self.reload_btn.setIcon(FIF.SYNC)
+        self.reload_btn.setToolTip('Muat ulang (F5)')
+        self._update_nav_buttons()
+
+    # ---------------- event halaman ----------------
+
+    def _on_new_window(self, request):
+        try:
+            url = request.requestedUrl().toString()
+        except Exception:
+            return
+        if is_web_url(url):
+            self.panel.add_tab(url)
+
+    def _on_fullscreen(self, request):
+        try:
+            self.toolbar.setVisible(not request.toggleOn())
+            request.accept()
+        except Exception:
+            try:
+                request.reject()
+            except Exception:
+                pass
+
+
+# ============================================================
+# Halaman Browser
+# ============================================================
+
+class BrowserPanel(QWidget):
+    """Halaman Browser mini: tab bisa ditambah terus, URL terakhir dipulihkan saat dibuka."""
+
+    STATE_FILE = 'browser_tabs.json'
+    PROFILE_NAME = 'lumina-browser'
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self._shortcuts = []
+        self.profile = self._create_profile()
+
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(600)
+        self._save_timer.timeout.connect(self.save_now)
+
+        self._build_ui()
+        self._install_shortcuts()
+        self._restore_tabs()
+
+        try:
+            self.app.theme.themeChanged.connect(lambda *_: self._apply_theme())
+        except Exception:
+            pass
+
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.aboutToQuit.connect(self.save_now)
+
+    # ---------------- profil (cookie / login tersimpan) ----------------
+
+    def _create_profile(self) -> QWebEngineProfile:
+        profile = QWebEngineProfile(self.PROFILE_NAME, self)
+        data_dir = get_user_data_dir() / 'browser_data'
+        try:
+            (data_dir / 'profile').mkdir(parents=True, exist_ok=True)
+            (data_dir / 'cache').mkdir(parents=True, exist_ok=True)
+            profile.setPersistentStoragePath(str(data_dir / 'profile'))
+            profile.setCachePath(str(data_dir / 'cache'))
+        except Exception:
+            pass
+        try:
+            profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.DiskHttpCache)
+            profile.setPersistentCookiesPolicy(
+                QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+        except Exception:
+            pass
+        try:
+            # Hilangkan penanda QtWebEngine agar situs melihat browser Chrome biasa.
+            ua = re.sub(r'\s*QtWebEngine/[\d.]+', '', profile.httpUserAgent())
+            profile.setHttpUserAgent(ua)
+        except Exception:
+            pass
+        profile.downloadRequested.connect(self._on_download_requested)
+        return profile
+
+    # ---------------- UI ----------------
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.tabs = QTabWidget(self)
+        self.tabs.setDocumentMode(True)
+        self.tabs.setMovable(True)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setElideMode(Qt.ElideRight)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(lambda *_: self.schedule_save())
+        self.tabs.tabBar().tabMoved.connect(lambda *_: self.schedule_save())
+        layout.addWidget(self.tabs, 1)
+
+        self.add_btn = TransparentToolButton(FIF.ADD, self.tabs)
+        self.add_btn.setToolTip('Tab baru (Ctrl+T)')
+        self.add_btn.clicked.connect(lambda: self.add_tab(BROWSER_HOME_URL))
+        self.tabs.setCornerWidget(self.add_btn, Qt.TopRightCorner)
+
+        self._apply_theme()
+
+    def _apply_theme(self):
+        try:
+            tokens = self.app.theme.tokens()
+        except Exception:
+            return
+        try:
+            palette = self.tabs.palette()
+            palette.setColor(QPalette.Window, QColor(tokens['bg']))
+            palette.setColor(QPalette.WindowText, QColor(tokens['text']))
+            palette.setColor(QPalette.Base, QColor(tokens['surface']))
+            palette.setColor(QPalette.Text, QColor(tokens['text']))
+            palette.setColor(QPalette.Button, QColor(tokens['surface_alt']))
+            palette.setColor(QPalette.ButtonText, QColor(tokens['text']))
+            self.tabs.setPalette(palette)
+        except Exception:
+            pass
+        self.tabs.setStyleSheet(f"""
+            QTabWidget::pane {{ border: none; }}
+            QTabBar {{ background: transparent; }}
+            QTabBar::tab {{
+                background: transparent;
+                color: {tokens['text_secondary']};
+                padding: 6px 12px;
+                margin: 2px 2px 0 0;
+                border-radius: 6px;
+                min-width: 60px;
+            }}
+            QTabBar::tab:hover {{ background: {tokens['surface_alt']}; }}
+            QTabBar::tab:selected {{
+                background: {tokens['surface_alt']};
+                color: {tokens['text']};
+            }}
+        """)
+
+    def _install_shortcuts(self):
+        def add(sequence, handler):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(handler)
+            self._shortcuts.append(shortcut)
+
+        add('Ctrl+T', lambda: self.add_tab(BROWSER_HOME_URL))
+        add('Ctrl+W', lambda: self.close_tab(self.tabs.currentIndex()))
+        add('Ctrl+L', self._focus_address)
+        add('F5', self._reload_current)
+        add('Ctrl+R', self._reload_current)
+        add('Alt+Left', lambda: self._current_tab() and self._current_tab()._go_back())
+        add('Alt+Right', lambda: self._current_tab() and self._current_tab()._go_forward())
+
+    def _focus_address(self):
+        tab = self._current_tab()
+        if tab is not None:
+            tab.url_edit.setFocus()
+            tab.url_edit.selectAll()
+
+    def _reload_current(self):
+        tab = self._current_tab()
+        if tab is not None:
+            tab.reload_or_stop()
+
+    def _current_tab(self):
+        widget = self.tabs.currentWidget()
+        return widget if isinstance(widget, BrowserTab) else None
+
+    # ---------------- kelola tab ----------------
+
+    def add_tab(self, url: str = '', activate: bool = True) -> BrowserTab:
+        tab = BrowserTab(self.tabs, self, url)
+        title = short_title(tab.view.title()) or host_of(tab.current_url()) or 'Tab baru'
+        index = self.tabs.addTab(tab, title)
+        self.tabs.setTabToolTip(index, tab.current_url() or title)
+        if activate:
+            self.tabs.setCurrentIndex(index)
+        self.schedule_save()
+        return tab
+
+    def close_tab(self, index: int):
+        if index < 0:
+            return
+        widget = self.tabs.widget(index)
+        self.tabs.removeTab(index)
+        if widget is not None:
+            widget.deleteLater()
+        if self.tabs.count() == 0:
+            self.add_tab(BROWSER_HOME_URL)
+        self.schedule_save()
+
+    def update_tab_label(self, tab: BrowserTab, title: str):
+        index = self.tabs.indexOf(tab)
+        if index < 0:
+            return
+        text = short_title(title) or host_of(tab.current_url()) or 'Tab baru'
+        self.tabs.setTabText(index, text)
+        self.tabs.setTabToolTip(index, title or tab.current_url())
+
+    def set_tab_icon(self, tab: BrowserTab, icon):
+        index = self.tabs.indexOf(tab)
+        if index >= 0 and not icon.isNull():
+            self.tabs.setTabIcon(index, icon)
+
+    # ---------------- persistensi URL tab ----------------
+
+    def _state_path(self) -> Path:
+        return get_persistent_dir() / self.STATE_FILE
+
+    def _load_state(self) -> dict:
+        try:
+            path = self._state_path()
+            if path.exists():
+                data = json.loads(path.read_text(encoding='utf-8'))
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+        return {}
+
+    def _restore_tabs(self):
+        data = self._load_state()
+        urls = []
+        for item in data.get('tabs') or []:
+            url = item.get('url') if isinstance(item, dict) else str(item)
+            if is_web_url(url):
+                urls.append(url)
+        if not urls:
+            urls = [BROWSER_HOME_URL]
+        for url in urls:
+            self.add_tab(url, activate=False)
+        try:
+            active = int(data.get('active', 0))
+        except Exception:
+            active = 0
+        self.tabs.setCurrentIndex(min(max(active, 0), self.tabs.count() - 1))
+
+    def schedule_save(self):
+        try:
+            self._save_timer.start()
+        except Exception:
+            pass
+
+    def save_now(self):
+        try:
+            self._save_timer.stop()
+        except Exception:
+            pass
+        data = {'tabs': [], 'active': self.tabs.currentIndex()}
+        for i in range(self.tabs.count()):
+            tab = self.tabs.widget(i)
+            if not isinstance(tab, BrowserTab):
+                continue
+            data['tabs'].append({'url': tab.current_url(), 'title': tab.view.title()})
+        try:
+            self._state_path().write_text(
+                json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
+        except Exception:
+            pass
+
+    # ---------------- unduhan & izin ----------------
+
+    def _on_download_requested(self, item):
+        try:
+            suggested = item.suggestedFileName() or 'unduhan'
+            downloads = Path.home() / 'Downloads'
+            start_dir = str(downloads / suggested) if downloads.exists() else suggested
+            path, _ = QFileDialog.getSaveFileName(self, 'Simpan file', start_dir)
+            if not path:
+                item.cancel()
+                return
+            target = Path(path)
+            item.setDownloadDirectory(str(target.parent))
+            item.setDownloadFileName(target.name)
+            item.accept()
+        except Exception:
+            try:
+                item.cancel()
+            except Exception:
+                pass
+
+    def _on_permission_requested(self, permission):
+        try:
+            ptype = permission.permissionType()
+            origin = permission.origin().toString()
+            allowed = {
+                QWebEnginePermission.PermissionType.MediaAudioCapture,
+                QWebEnginePermission.PermissionType.MediaVideoCapture,
+                QWebEnginePermission.PermissionType.MediaAudioVideoCapture,
+                QWebEnginePermission.PermissionType.ClipboardReadWrite,
+            }
+            if ptype in allowed:
+                answer = QMessageBox.question(
+                    self, 'Izin Website',
+                    f'{origin} meminta izin akses ({ptype.name}).\nIzinkan?',
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                )
+                if answer == QMessageBox.Yes:
+                    permission.grant()
+                    return
+            permission.deny()
+        except Exception:
+            try:
+                permission.deny()
+            except Exception:
+                pass

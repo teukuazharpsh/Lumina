@@ -48,8 +48,8 @@ excludes = [
     # HTTP client pihak ketiga tidak dipakai (semua pakai urllib stdlib)
     'requests', 'requests_oauthlib', 'urllib3', 'certifi', 'charset_normalizer', 'idna',
     # modul Qt berat yang tidak dipakai (hemat puluhan-ratusan MB)
-    'PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets', 'PySide6.QtWebEngineQuick',
-    'PySide6.QtWebChannel', 'PySide6.QtWebSockets',
+    # Catatan: QtWebEngineCore/Widgets & QtWebChannel DIPAKAI halaman Browser.
+    'PySide6.QtWebEngineQuick',
     'PySide6.QtQml', 'PySide6.QtQuick', 'PySide6.QtQuickWidgets', 'PySide6.QtQuick3D',
     'PySide6.Qt3DCore', 'PySide6.Qt3DRender', 'PySide6.Qt3DInput',
     'PySide6.Qt3DLogic', 'PySide6.Qt3DExtras', 'PySide6.Qt3DAnimation',
@@ -59,7 +59,6 @@ excludes = [
     'PySide6.QtBluetooth', 'PySide6.QtNfc',
     'PySide6.QtLocation', 'PySide6.QtPositioning',
     'PySide6.QtNetworkAuth', 'PySide6.QtSql', 'PySide6.QtTest',
-    'PySide6.QtOpenGL', 'PySide6.QtOpenGLWidgets',
     'PySide6.QtPdfWidgets',
     'PySide6.QtSensors', 'PySide6.QtSerialPort', 'PySide6.QtSerialBus',
     'PySide6.QtRemoteObjects', 'PySide6.QtHelp',
@@ -122,9 +121,15 @@ _DROP_PATTERNS = (
     '/plugins/renderplugins/',
     '/plugins/scxmldatamodel/',
     '/plugins/vectorimageformats/',
-    '/opengl32sw.dll',
-    '/d3dcompiler_47.dll',
     '/__pycache__/',
+)
+
+# File yang TETAP dipertahankan walaupun cocok dengan pola di atas
+# (resource & lokal QtWebEngine dibutuhkan halaman Browser).
+_KEEP_OVERRIDES = (
+    'webengine',
+    'icudtl.dat',
+    'v8_context_snapshot',
 )
 
 
@@ -135,6 +140,9 @@ def _trim_toc(entries):
             dest = str(entry[0]).replace('\\', '/').lower()
         except Exception:
             dest = ''
+        if any(keep in dest for keep in _KEEP_OVERRIDES):
+            kept.append(entry)
+            continue
         if any(pat in dest for pat in _DROP_PATTERNS):
             continue
         kept.append(entry)

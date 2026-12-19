@@ -100,6 +100,13 @@ TODO_BOT_TOKEN = ''  # Contoh: '1234567890:ABCDefGhIjKlMnOpQrStUvWxYz'
 TODO_CHAT_ID = 1150804862
 
 # ============================================================
+# Browser mini (QtWebEngine)
+# ============================================================
+
+BROWSER_HOME_URL = 'https://www.google.com'
+BROWSER_SEARCH_URL = 'https://www.google.com/search?q={query}'
+
+# ============================================================
 # Berita / RSS
 # ============================================================
 
