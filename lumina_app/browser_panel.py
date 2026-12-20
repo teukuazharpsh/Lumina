@@ -1,7 +1,10 @@
 """Halaman Browser mini (PySide6 + QtWebEngine): multi-tab, URL diingat, sesi tersimpan."""
 
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
@@ -56,10 +59,10 @@ def is_google_auth_url(url: str) -> bool:
 
 
 def external_signin_url(url: str, fallback: str = '') -> str:
-    """URL login Google yang berguna saat dibuka di browser sistem.
+    """URL login Google yang berguna saat dibuka di browser eksternal.
 
     Google langsung melempar ke parameter `continue` (mis. google.com) bila
-    browser sistem sudah punya sesi, sehingga halaman login tidak pernah
+    profil browser sudah punya sesi, sehingga halaman login tidak pernah
     tampil. `prompt=select_account` memaksa halaman pilih akun/login muncul
     lebih dulu, dan `continue` diarahkan ke halaman asal pengguna.
     """
@@ -76,6 +79,71 @@ def external_signin_url(url: str, fallback: str = '') -> str:
         'continue': cont,
         'prompt': 'select_account',
     })
+
+
+def get_app_browser_profile_dir() -> Path:
+    """Folder profil khusus Chrome/Edge mode aplikasi untuk sesi Google persisten."""
+    profile_dir = get_user_data_dir() / 'browser_app_profile'
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    return profile_dir
+
+
+def find_chromium_browser():
+    """Cari executable Chrome atau Edge yang terpasang di sistem.
+
+    Mengembalikan tuple (nama_tampilan, path_exe), atau (None, None) jika tidak ada.
+    """
+    candidates = [
+        ('Google Chrome', [
+            shutil.which('chrome'),
+            shutil.which('google-chrome'),
+            os.path.join(os.environ.get('ProgramFiles', ''), 'Google', 'Chrome', 'Application', 'chrome.exe'),
+            os.path.join(os.environ.get('ProgramFiles(x86)', ''), 'Google', 'Chrome', 'Application', 'chrome.exe'),
+            os.path.join(os.environ.get('LocalAppData', ''), 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        ]),
+        ('Microsoft Edge', [
+            shutil.which('msedge'),
+            os.path.join(os.environ.get('ProgramFiles(x86)', ''), 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+            os.path.join(os.environ.get('ProgramFiles', ''), 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+            os.path.join(os.environ.get('LocalAppData', ''), 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        ]),
+    ]
+    for name, paths in candidates:
+        for p in paths:
+            if p and os.path.isfile(p):
+                return name, p
+    return None, None
+
+
+def open_in_app_browser(url: str):
+    """Buka URL di jendela aplikasi Chrome/Edge dengan profil persisten Lumina.
+
+    Mengembalikan tuple (mode, info):
+    - ('app', nama_browser) bila berhasil dibuka di mode aplikasi.
+    - ('system', '') bila Chrome/Edge tidak tersedia dan jatuh ke browser default.
+    - ('failed', pesan_error) bila semua metode gagal.
+    """
+    name, exe = find_chromium_browser()
+    if exe:
+        try:
+            profile_dir = get_app_browser_profile_dir()
+            args = [
+                exe,
+                f'--user-data-dir={profile_dir}',
+                f'--app={url}',
+                '--no-first-run',
+                '--no-default-browser-check',
+            ]
+            subprocess.Popen(args, close_fds=True)
+            return 'app', name
+        except Exception:
+            pass
+    try:
+        if QDesktopServices.openUrl(QUrl(url)):
+            return 'system', ''
+        return 'failed', 'Browser default tidak dapat dibuka.'
+    except Exception as e:
+        return 'failed', str(e)
 
 
 def short_title(title: str, limit: int = 28) -> str:
@@ -147,6 +215,13 @@ class BrowserTab(QWidget):
         self.url_edit.installEventFilter(self)
         bar.addWidget(self.url_edit, 1)
 
+        self.app_browser_btn = TransparentToolButton(FIF.LINK, self.toolbar)
+        self.app_browser_btn.setToolTip(
+            'Buka di jendela aplikasi Chrome/Edge (login Google tersimpan)'
+        )
+        self.app_browser_btn.clicked.connect(self._open_current_in_app_browser)
+        bar.addWidget(self.app_browser_btn)
+
         layout.addWidget(self.toolbar)
 
         self.view = QWebEngineView(self)
@@ -205,24 +280,48 @@ class BrowserTab(QWidget):
         self._update_nav_buttons()
         self.panel.schedule_save()
 
+    def _open_current_in_app_browser(self):
+        target = self._current_url or normalize_browser_url(self.url_edit.text()) or BROWSER_HOME_URL
+        if not is_web_url(target):
+            target = BROWSER_HOME_URL
+        mode, info = open_in_app_browser(target)
+        if mode == 'app':
+            return
+        if mode == 'system':
+            QMessageBox.information(
+                self, 'Jendela Aplikasi',
+                'Google Chrome atau Microsoft Edge tidak ditemukan di komputer ini, '
+                'sehingga halaman dibuka di browser default Windows.')
+        else:
+            QMessageBox.warning(
+                self, 'Gagal Membuka',
+                f'Tidak bisa membuka halaman:\n{info}')
+
     def _handoff_google(self, url: str):
-        """Buka halaman login Google di browser sistem (bukan QtWebEngine)."""
+        """Buka halaman login Google di jendela aplikasi Chrome/Edge berprofil khusus."""
         self._handoff_active = True
         try:
             self.view.stop()
             external = external_signin_url(url, self._last_safe_url)
-            opened = QDesktopServices.openUrl(QUrl(external))
-            if opened:
+            mode, info = open_in_app_browser(external)
+            if mode == 'app':
                 QMessageBox.information(
                     self, 'Login Google',
-                    'Google memblokir login dari browser tertanam (WebView) demi '
-                    'keamanan, jadi halaman login dibuka di browser default Windows.\n\n'
-                    'Selesaikan login di sana lalu kembali ke Lumina. Cookie login '
-                    'tidak ikut masuk ke tab Browser Lumina.')
+                    f'Google memblokir login dari browser tertanam (WebView) demi keamanan, '
+                    f'jadi halaman dibuka di jendela aplikasi {info} dengan profil khusus Lumina.\n\n'
+                    'Login dan sesi akun Google akan tersimpan permanen di profil ini.\n'
+                    'Gunakan tombol tautan di kanan kolom alamat untuk membuka situs lain '
+                    'dengan sesi yang sudah login.')
+            elif mode == 'system':
+                QMessageBox.information(
+                    self, 'Login Google',
+                    'Google memblokir login dari browser tertanam (WebView) demi keamanan, '
+                    'dan Chrome/Edge tidak ditemukan. Halaman login dibuka di browser default Windows.\n\n'
+                    'Selesaikan login di sana lalu kembali ke Lumina.')
             else:
                 QMessageBox.warning(
                     self, 'Login Google',
-                    'Google memblokir login di browser tertanam dan browser default '
+                    'Google memblokir login di browser tertanam dan browser eksternal '
                     'tidak bisa dibuka. Salin URL ini ke browser biasa:\n\n' + external)
             target = self._last_safe_url or BROWSER_HOME_URL
             self._current_url = target
