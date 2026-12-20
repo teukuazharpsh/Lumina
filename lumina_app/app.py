@@ -63,6 +63,7 @@ class LuminaWindow(FluentWindow):
         self.setWindowTitle('Lumina')
         self.resize(1280, 780)
         self.setMinimumSize(1024, 640)
+        self._center_on_screen()
 
         self._lazy_pages = {}
 
@@ -128,6 +129,20 @@ class LuminaWindow(FluentWindow):
             QTimer.singleShot(3000, lambda: self._check_updates(manual=False))
 
     # ---------------- helpers ----------------
+
+    def _center_on_screen(self):
+        """Pusatkan jendela tepat di tengah area layar yang tersedia (di luar taskbar)."""
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        w = min(self.width(), avail.width())
+        h = min(self.height(), avail.height())
+        if w != self.width() or h != self.height():
+            self.resize(w, h)
+        x = avail.x() + (avail.width() - w) // 2
+        y = avail.y() + (avail.height() - h) // 2
+        self.move(x, y)
 
     def _check_updates(self, manual=False):
         try:
