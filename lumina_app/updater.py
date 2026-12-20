@@ -504,6 +504,82 @@ def _fail_update(progress, root, msg):
     QMessageBox.critical(progress.parent(), 'Update Gagal', f'Gagal memperbarui Lumina:\n{msg}')
 
 
+def launch_installer_helper(app_dir, installer_path, pid=None, cleanup_dir=None):
+    """Tulis & jalankan script PowerShell yang menunggu proses ini benar-benar keluar
+    (melepas AppMutex & lock file), menjalankan installer Inno Setup secara silent
+    sampai selesai, membuka kembali Lumina, lalu membersihkan file sementara."""
+    app_dir = str(Path(app_dir).resolve())
+    installer_path = str(Path(installer_path).resolve())
+    cleanup_dir = str(Path(cleanup_dir).resolve()) if cleanup_dir else str(Path(installer_path).parent)
+    pid = int(pid or os.getpid())
+    script_path = Path(tempfile.gettempdir()) / f'lumina_install_update_{pid}.ps1'
+    log_path = Path(tempfile.gettempdir()) / f'lumina_installer_update_{pid}.log'
+
+    script = f"""$ErrorActionPreference = 'Continue'
+$appDir = {_ps_quote(app_dir)}
+$installer = {_ps_quote(installer_path)}
+$cleanup = {_ps_quote(cleanup_dir)}
+$logFile = {_ps_quote(str(log_path))}
+$targetPid = {pid}
+
+while (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {{
+    Start-Sleep -Milliseconds 300
+}}
+Start-Sleep -Milliseconds 600
+
+$argsList = @(
+    '/SP-',
+    '/VERYSILENT',
+    '/SUPPRESSMSGBOXES',
+    '/NORESTART',
+    '/CLOSEAPPLICATIONS',
+    ('/LOG="' + $logFile + '"')
+)
+$exitCode = -1
+try {{
+    $proc = Start-Process -FilePath $installer -ArgumentList $argsList -Wait -PassThru
+    $exitCode = $proc.ExitCode
+}} catch {{
+    $errMsg = $_.Exception.Message
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+    [System.Windows.Forms.MessageBox]::Show(
+        "Gagal menjalankan installer Lumina:`n$errMsg",
+        'Update Lumina Gagal'
+    ) | Out-Null
+}}
+
+$exe = Join-Path $appDir 'Lumina.exe'
+if ($exitCode -eq 0) {{
+    Start-Sleep -Milliseconds 400
+    if (Test-Path -LiteralPath $exe) {{
+        Start-Process -FilePath $exe
+    }}
+    Remove-Item -LiteralPath $cleanup -Recurse -Force -ErrorAction SilentlyContinue
+}} elseif ($exitCode -ne -1) {{
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+    [System.Windows.Forms.MessageBox]::Show(
+        "Installer Lumina gagal (kode keluar: $exitCode).`nLog: $logFile",
+        'Update Lumina Gagal'
+    ) | Out-Null
+}}
+
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+"""
+    script_path.write_text(script, encoding='utf-8-sig')
+
+    creationflags = 0
+    if sys.platform.startswith('win'):
+        creationflags = (getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+                         | getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    subprocess.Popen(
+        ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+         '-WindowStyle', 'Hidden', '-File', str(script_path)],
+        close_fds=True,
+        creationflags=creationflags,
+    )
+    return script_path
+
+
 def _finish_with_installer(progress, installer_path, root):
     global _busy
     _busy = False
@@ -512,18 +588,16 @@ def _finish_with_installer(progress, installer_path, root):
     except Exception:
         pass
     try:
-        flags = 0
-        if sys.platform.startswith('win'):
-            flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
-        subprocess.Popen([
-            str(installer_path),
-            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
-            '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS',
-        ], close_fds=True, creationflags=flags)
+        launch_installer_helper(
+            get_app_dir(), installer_path,
+            pid=os.getpid(), cleanup_dir=root)
     except Exception as e:
-        QMessageBox.critical(None, 'Update Gagal', f'Gagal menjalankan installer:\n{e}')
+        QMessageBox.critical(None, 'Update Gagal', f'Gagal menyiapkan installer:\n{e}')
         return
-    QTimer.singleShot(500, QApplication.instance().quit)
+    QMessageBox.information(
+        progress.parent(), 'Update Siap',
+        'Lumina akan ditutup, diperbarui, lalu dibuka kembali otomatis.')
+    QTimer.singleShot(400, QApplication.instance().quit)
 
 
 def _finish_with_delta(parent, progress, root, plan, new_ver):
